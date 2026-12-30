@@ -54,9 +54,19 @@ Synced with upstream `anomalyco/bloodshot` `dev` at `373679f` (`#877`).
   Windows `.zip` packager (adding `--baseline-cpu` to `package-cli.sh`).
 - **`src/linux/trace/scene.c`** — guards `bvh_built` / `bvh_reused` declarations
   and increments with `#ifndef _WIN32` so Windows C23 builds pass `-Wall -Wextra -Werror`.
-- **`README.md`, `docs/setup.md`, `FORK_FIXES.md`** — documents the Windows
-  older-hardware workflow, copy-paste-safe commands, troubleshooting table, and
-  verified capabilities.
+- **`src/examples/flagship/regulus/`** (new fork showcase film) — 4-shot, 11 s
+  @ 60 fps (`660` frames) code-first 3D path-traced showcase featuring the
+  sculpted hero starship **FV Regulus-1** and independently undocking mini-fighter
+  **Wren**, hangar bay volumetric light shafts (`Air3D`) & truss shadows,
+  multi-colored thruster mist (`Mist3D`), colossal orbital space-station scale
+  reveal, curl-warped crescent planet flyby, procedural PBR textures + pure-black
+  starfield HDR, BS.1770-4 mastered soundscape (`-21.50 LUFS`, `-5.40 dBTP`, 0
+  clicks), and GLB export (`fv_regulus_1.glb`, 28 named nodes, 32,812 tris).
+  100% Vulkan `wgpu` GPU-compatible (`BLOODSHOT_TRACE=wgpu` verified, zero CPU
+  fallback).
+- **`README.md`, `docs/setup.md`, `FORK_FIXES.md`, `docs/images/regulus-*.png`** —
+  documents the Windows older-hardware workflow, showcases `FV Regulus-1` stills,
+  copy-paste-safe commands, troubleshooting table, and verified capabilities.
 
 ## Verified on pre-AVX Windows hardware
 
@@ -75,7 +85,14 @@ VS 2022 Build Tools (MSVC 14.44, Windows SDK 10.0.26100.0), LLVM Clang 23.1.7.
   `BLOOD_CACHE_DIR` against the unmodified official `target\win\std-store` +
   `BLOOD_CPU=generic` succeeds and passes `--version`, `--lint` (CLEAN, 150 frames),
   and `--still` PNG render.
-- **3D GPU path tracing + 2D + video + audio verified:**
+- **3D GPU path tracing + 2D + video + audio + GLB verified:**
+  - `regulus` (fork hero showcase): builds, `verify` → CLEAN (660 frames, 0
+    findings), `lint --check` → PASS (1558/1612 unwired, 0 advice, 0 Python, 0
+    lexicon violations), strict `BLOODSHOT_TRACE=wgpu` Vulkan rendering on the
+    **GTX 1080** across all 4 shots (`Air3D` volumetric hangar shafts, `Mist3D`
+    colored exhaust, pure-black HDR starfield, curl-warped planet), `qa --audio`
+    → PASS (`-21.50 LUFS`, `-5.40 dBTP`, 0 clicks), and `--export-glb` → 1.88 MB
+    binary glTF 2.0 (28 nodes, 26 meshes, 32,812 tris, 6 PBR textures).
   - `celadon`: builds, `verify` → CLEAN (120 frames), renders 1080p 48-spp
     OpenPBR stills on the **GTX 1080 via Vulkan WGSL** (`BLOODSHOT_GPU_INFO=1`:
     `compute: Vulkan NVIDIA GeForce GTX 1080`, ~17 s/frame) and contact strips.
@@ -100,9 +117,9 @@ VS 2022 Build Tools (MSVC 14.44, Windows SDK 10.0.26100.0), LLVM Clang 23.1.7.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\windows-setup.ps1
-.\scripts\bloodshot.cmd verify copper_relay
-.\scripts\bloodshot.cmd frame celadon f57 target\cup.png
-.\scripts\bloodshot.cmd render copper_relay target\relay.mp4 --backend nvenc
+.\scripts\bloodshot.cmd verify regulus
+.\scripts\bloodshot.cmd frame regulus f215 target\regulus.png
+.\scripts\bloodshot.cmd render regulus target\regulus.mp4 --backend nvenc
 ```
 
 For direct `target\<film>.exe` invocations, load the staged environment first:
@@ -110,7 +127,8 @@ For direct `target\<film>.exe` invocations, load the staged environment first:
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 . .\target\win\env.ps1
-.\target\celadon.exe --stills target\stills --at f0,f12,f57
+.\target\regulus.exe --stills target\stills --at f10,f215,f345,f620 --set spp=24
+.\target\regulus.exe --export-glb target\fv_regulus_1.glb --at f0
 ```
 
 See the [README older-hardware section](README.md#older-x86-64-hardware-no-avxavx2)
