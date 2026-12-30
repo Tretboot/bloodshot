@@ -215,6 +215,9 @@ compile_example() (
   trap 'rm -rf "$stage"; release_compiler_lock' EXIT
   : > "$stage/started"
   if [[ $cmd == frames ]]; then frames_workspace; fi
+  if [[ "${_BS_BASELINE_CPU_AUTO:-0}" == 1 ]]; then
+    echo "bloodshot: baseline x86-64 CPU mode (BLOOD_CPU=${BLOOD_CPU:-generic})" >&2
+  fi
   win_delayload_env
   compile_step build "$EXAMPLE_ENTRY" -o "$stage/$EXAMPLE_NAME"
   # clang and lld-link append .exe on Windows whatever -o says.
@@ -417,6 +420,9 @@ run_test() {
       exit 1
     fi
     echo "bloodshot test: discovered ${#test_operands[@]} test files under src/ and tools/" >&2
+  fi
+  if [[ "${_BS_BASELINE_CPU_AUTO:-0}" == 1 ]]; then
+    echo "bloodshot: baseline x86-64 CPU mode (BLOOD_CPU=${BLOOD_CPU:-generic}, timeout=${BLOOD_TEST_TIMEOUT_MS:-180000}ms)" >&2
   fi
   (cd "$ROOT" && "$BLOOD" test ${test_flags[@]+"${test_flags[@]}"} "${test_operands[@]}")
 }

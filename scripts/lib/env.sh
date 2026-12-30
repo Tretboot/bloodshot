@@ -11,10 +11,18 @@ esac
 BIN_SUFFIX=""
 [[ $WINDOWS == 1 ]] && BIN_SUFFIX=".exe"
 
+# Minimal test fixtures (such as tools/wrapper_dir_tests.blood) copy only core
+# scripts, so load cpu.sh only when present.
+if [[ -f "$ROOT/scripts/lib/cpu.sh" ]]; then
+  # shellcheck source=scripts/lib/cpu.sh
+  source "$ROOT/scripts/lib/cpu.sh"
+fi
+
 # Native Windows tools read Windows paths. MSYS2 converts single POSIX-path environment
 # variables by default, but MSYS2_ENV_CONV_EXCL can disable that, so pass explicit Windows paths.
 _BS_CALLER_BLOOD_BIN="${BLOOD_BIN:-}"
 _BS_CALLER_BLOOD_STD_STORE="${BLOOD_STD_STORE:-}"
+_BS_CALLER_BLOOD_CPU="${BLOOD_CPU:-}"
 if [[ $WINDOWS == 1 ]]; then
   BLOODSHOT_NATIVE_ROOT="${BLOODSHOT_NATIVE_ROOT:-$(cygpath -w "$ROOT" 2>/dev/null || printf '%s' "$ROOT")}"
   export BLOODSHOT_NATIVE_ROOT
@@ -29,6 +37,7 @@ if [[ $WINDOWS == 1 ]]; then
     source "$ROOT/target/win/env.sh"
     [[ -n "$_BS_CALLER_BLOOD_BIN" ]] && export BLOOD_BIN="$_BS_CALLER_BLOOD_BIN"
     [[ -n "$_BS_CALLER_BLOOD_STD_STORE" ]] && export BLOOD_STD_STORE="$_BS_CALLER_BLOOD_STD_STORE"
+    [[ -n "$_BS_CALLER_BLOOD_CPU" ]] && export BLOOD_CPU="$_BS_CALLER_BLOOD_CPU"
   fi
   if [[ -d "$ROOT/target/win/bin" ]]; then
     case ":$PATH:" in
@@ -64,6 +73,18 @@ resolve_tool() {
 # shellcheck source=scripts/resolve-blood.sh
 source "$ROOT/scripts/resolve-blood.sh"
 export BLOOD_STD_STORE="${BLOOD_STD_STORE:-${BLOODSHOT_NATIVE_ROOT:-$ROOT}/.blood/std-store}"
+
+# Blood compiles native code for x86-64-v3 (AVX2/FMA/BMI2) by default; on older
+# x86-64 CPUs every generated binary faults with 0xC000001D. Skip probing for
+# non-compiling subcommands (help, list, static, setup). Caller-set BLOOD_CPU wins.
+case "${1:-help}" in
+  help|--help|-h|list|static|setup) ;;
+  *)
+    if declare -F bs_apply_baseline_cpu >/dev/null 2>&1; then
+      bs_apply_baseline_cpu "$_BS_CALLER_BLOOD_CPU"
+    fi
+    ;;
+esac
 
 # Blood's load writes one shared store for all targets in this checkout.
 # Hold the advisory lock only in the compiler subshell, never while rendering.

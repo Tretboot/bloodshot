@@ -10,6 +10,7 @@ case "${OSTYPE:-$(uname -s 2>/dev/null || echo unknown)}" in
     BIN_SUFFIX=".exe"
     BLOODSHOT_NATIVE_ROOT="${BLOODSHOT_NATIVE_ROOT:-$(cygpath -w "$ROOT" 2>/dev/null || printf '%s' "$ROOT")}"
     export BLOODSHOT_NATIVE_ROOT
+    _bs_caller_cpu="${BLOOD_CPU:-}"
     if [[ -f "$ROOT/target/win/env.sh" ]]; then
       _bs_caller_bin="${BLOOD_BIN:-}"
       _bs_caller_store="${BLOOD_STD_STORE:-}"
@@ -17,8 +18,15 @@ case "${OSTYPE:-$(uname -s 2>/dev/null || echo unknown)}" in
       source "$ROOT/target/win/env.sh"
       [[ -n "$_bs_caller_bin" ]] && export BLOOD_BIN="$_bs_caller_bin"
       [[ -n "$_bs_caller_store" ]] && export BLOOD_STD_STORE="$_bs_caller_store"
+      [[ -n "$_bs_caller_cpu" ]] && export BLOOD_CPU="$_bs_caller_cpu"
       unset _bs_caller_bin _bs_caller_store
     fi
+    if [[ -f "$ROOT/scripts/lib/cpu.sh" ]]; then
+      # shellcheck source=scripts/lib/cpu.sh
+      source "$ROOT/scripts/lib/cpu.sh"
+      bs_apply_baseline_cpu "$_bs_caller_cpu"
+    fi
+    unset _bs_caller_cpu
     ;;
   *) WINDOWS=0; BIN_SUFFIX="" ;;
 esac
