@@ -21,11 +21,41 @@
 > x86-64 CPUs **without AVX/AVX2** (verified end-to-end on an Intel Xeon X5670 +
 > NVIDIA GTX 1080, Windows 10 build 19045), where upstream's `-march=x86-64-v3`
 > default crashes every generated binary with `0xC000001D`.
+> [Fork showcase: FV Regulus-1](#fork-showcase-fv-regulus-1--wren) ·
 > [What changed in this fork](FORK_FIXES.md) ·
 > [Windows & older-hardware quick start](#older-x86-64-hardware-no-avxavx2).
 > AVX2 (`x86-64-v3`) machines keep the upstream default untouched. Only Windows
 > x64 has been tested on legacy CPUs (the official Linux `blood` compiler binary
 > itself requires `x86-64-v3`; see [Setup](docs/setup.md#linux-headless)).
+
+## Fork showcase: FV Regulus-1 & Wren
+
+Built and path-traced entirely in Blood ([`src/examples/flagship/regulus/`](src/examples/flagship/regulus/main.blood))
+on a **2010 Intel Xeon X5670 (no AVX/AVX2)** + **NVIDIA GeForce GTX 1080 (Vulkan `wgpu`)**
+using this fork's automatic `BLOOD_CPU=generic` pipeline — 4 shots (11 s @ 60 fps, 660 frames,
+CPU-verified `CLEAN`, BS.1770-4 mastered audio, and binary glTF 2.0 export for Godot):
+
+| Hangar Pad Liftoff & Pivot | Overhead Volumetric Light & Truss Shadows | Neon Airlock & Colored Thruster Mist |
+| :---: | :---: | :---: |
+| ![FV Regulus-1 parked on hangar pad with docked Wren](docs/images/regulus-01-pad.png) | ![FV Regulus-1 flying through overhead warm amber and cool white light shafts](docs/images/regulus-02-hangar-lights.png) | ![FV Regulus-1 punching through the magenta and cyan airlock with colored thruster mist](docs/images/regulus-03-airlock-mist.png) |
+
+| Colossal Orbital Station Scale Reveal | Hero Engines & Wren Dorsal Undocking | Crescent Planet Flyby & Split Formation |
+| :---: | :---: | :---: |
+| ![Tiny FV Regulus-1 emerging from the glowing hangar slot of a colossal space station](docs/images/regulus-04-station-scale.png) | ![Close rear view of FV Regulus-1 De Laval bells as mini-fighter Wren lifts off](docs/images/regulus-05-wren-undock.png) | ![FV Regulus-1 and Wren splitting past a curl-warped crescent planet against pure-black stars](docs/images/regulus-06-planet-split.png) |
+
+```powershell
+# Verify all 660 frames on CPU, render stills, export GLB, or render full MP4 with audio
+.\scripts\bloodshot.cmd verify regulus
+.\scripts\bloodshot.cmd frame regulus f215 target\regulus_hangar.png
+.\scripts\bloodshot.cmd render regulus target\regulus.mp4 --backend nvenc
+
+# Export static FV Regulus-1 + Wren hero geometry as GLB (28 named nodes, 6 PBR textures)
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+. .\target\win\env.ps1
+.\target\regulus.exe --export-glb target\fv_regulus_1.glb --at f0
+```
+
+> Upstream's `celadon` and `copper_relay` starter films remain intact under `src/examples/flagship/`.
 
 Write a film in code instead of clicking through five different apps. Bloodshot
 combines 3D modeling, path tracing, simulation, 2D motion graphics, compositing,
@@ -165,17 +195,18 @@ LLVM 19+ (`winget install LLVM.LLVM`). Then, in PowerShell from the checkout roo
 #    auto-detects pre-x86-64-v3 CPUs and configures BLOOD_CPU=generic automatically)
 powershell -ExecutionPolicy Bypass -File scripts\windows-setup.ps1
 
-# 2. Build, verify, render a 1080p 3D still and a 1080p60 MP4 with audio
-.\scripts\bloodshot.cmd verify copper_relay
-.\scripts\bloodshot.cmd frame celadon f57 target\cup.png
-.\scripts\bloodshot.cmd render copper_relay target\relay.mp4             # software H.264
-.\scripts\bloodshot.cmd render copper_relay target\relay.mp4 --backend nvenc  # NVIDIA NVENC
+# 2. Build, verify, render a GPU path-traced still and a full MP4 with audio
+.\scripts\bloodshot.cmd verify regulus
+.\scripts\bloodshot.cmd frame regulus f215 target\regulus.png
+.\scripts\bloodshot.cmd render regulus target\regulus.mp4 --backend nvenc   # NVIDIA NVENC
+.\scripts\bloodshot.cmd render regulus target\regulus.mp4                   # software H.264
 
 # 3. Optional: if running target\<film>.exe directly, load target\win\env.ps1 first
 #    so target\win\bin (delay-loaded wgpu_native/FFmpeg DLLs) and BLOOD_CPU are set
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 . .\target\win\env.ps1
-.\target\celadon.exe --stills target\stills --at f0,f12,f57
+.\target\regulus.exe --stills target\stills --at f10,f215,f345,f620 --set spp=24
+.\target\regulus.exe --export-glb target\fv_regulus_1.glb --at f0
 ```
 
 To build a portable standalone Windows CLI `.zip` (`bloodshot.exe` + runtime
