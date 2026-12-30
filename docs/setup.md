@@ -166,10 +166,22 @@ compute and post passes.
 Run the one-command setup from the checkout in PowerShell (5.1 or 7):
 
 ```powershell
-.\scripts\windows-setup.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-setup.ps1
 .\scripts\bloodshot.cmd verify copper_relay
 .\scripts\bloodshot.cmd warmup
 ```
+
+On pre-`x86-64-v3` CPUs (without AVX2/FMA/BMI2 — e.g. pre-Haswell Intel or
+pre-Excavator AMD), `windows-setup.ps1` automatically detects the missing ISA
+level via a CPUID + XCR0 probe and configures `BLOOD_CPU=generic` (plus
+`BLOOD_TEST_TIMEOUT_MS=180000`) in `target\win\env.ps1` and `target\win\env.sh`.
+No `std-store` rebuild is needed on Windows because Blood `0.0.23`'s official
+Windows `std-store` contains only ISA-neutral K2 metadata. Pass `-BaselineCpu`
+to `windows-setup.ps1` (or set `BLOODSHOT_BASELINE_CPU=1`, or pass
+`--baseline-cpu` to `scripts/package-cli.sh`) to build portable baseline
+executables on modern AVX2 hosts as well. See [FORK_FIXES.md](../FORK_FIXES.md)
+and the [README older-hardware guide](../README.md#older-x86-64-hardware-no-avxavx2)
+for details.
 
 Or run `.\scripts\bloodshot.cmd setup` (or `./scripts/bloodshot setup` in Git
 Bash), which installs `.toolchain/` via `install-toolchain.sh` and then chains

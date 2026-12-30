@@ -14,6 +14,19 @@
 > **Bloodshot is early (`0.1.0`) and will change a lot, with no backward compatibility before `1.0`.**
 > It targets Blood `0.0.23`.
 
+> [!NOTE]
+> **This is the [Tretboot](https://github.com/Tretboot/bloodshot) fork of
+> [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot)** — synced with
+> upstream `dev` and extended so Windows x64 builds work out of the box on older
+> x86-64 CPUs **without AVX/AVX2** (verified end-to-end on an Intel Xeon X5670 +
+> NVIDIA GTX 1080, Windows 10 build 19045), where upstream's `-march=x86-64-v3`
+> default crashes every generated binary with `0xC000001D`.
+> [What changed in this fork](FORK_FIXES.md) ·
+> [Windows & older-hardware quick start](#older-x86-64-hardware-no-avxavx2).
+> AVX2 (`x86-64-v3`) machines keep the upstream default untouched. Only Windows
+> x64 has been tested on legacy CPUs (the official Linux `blood` compiler binary
+> itself requires `x86-64-v3`; see [Setup](docs/setup.md#linux-headless)).
+
 Write a film in code instead of clicking through five different apps. Bloodshot
 combines 3D modeling, path tracing, simulation, 2D motion graphics, compositing,
 editing, and sound mixing in one codebase. Each film compiles to a single ~5 MB
@@ -88,6 +101,8 @@ For development, custom builds, or Windows x64 (experimental):
 - **macOS 15+ with Apple Silicon:** install the latest Xcode Command Line Tools.
 - **Linux x86_64:** install the packages listed in [Setup](docs/setup.md#linux-headless).
 - **Windows x64:** see the experimental [Windows setup](docs/setup.md#windows-x64-headless).
+  On a CPU without AVX (roughly any Intel or AMD chip before ~2013), also read
+  [Older x86-64 hardware (no AVX/AVX2)](#older-x86-64-hardware-no-avxavx2).
 
 Then run:
 
@@ -109,6 +124,97 @@ export — and renders a single 1080p frame to `target/cup.png`. Run
 locally via [install-toolchain.sh](scripts/install-toolchain.sh) for `macos-arm64`,
 `linux-x86_64`, and `linux-arm64`. To build the standalone CLI locally, see the
 [standalone CLI section](docs/setup.md#standalone-cli-macos-arm64-and-linux-x86_64).
+
+### Older x86-64 hardware (no AVX/AVX2)
+
+By default, Blood `0.0.23` emits `-march=x86-64-v3` (AVX2 + FMA + BMI1/2 + F16C
++ MOVBE + LZCNT) for every x86-64 build. On older x86-64 CPUs — pre-Haswell
+Intel (Core 2, Nehalem, Westmere Xeon X56xx, Sandy Bridge, Ivy Bridge),
+Pentium/Celeron/Atom chips without AVX2, and pre-Excavator AMD — every compiled
+film or CLI binary dies immediately at startup with `0xC000001D`
+(`STATUS_ILLEGAL_INSTRUCTION`).
+
+Blood `0.0.23` already ships a baseline-compatible `blood.exe` on Windows, and
+its official Windows `std-store` contains only ISA-neutral K2 metadata (no
+precompiled native archive), so setting `BLOOD_CPU=generic` fixes code
+generation completely with **no std-store rebuild and no extra git clone**.
+
+This fork automates that across every Windows entry point:
+
+- `scripts/windows-setup.ps1` probes full `x86-64-v3` CPUID + XCR0 support
+  during setup, caches the result in `target/win/.cpu-x86-64-v3`, and writes
+  `BLOOD_CPU=generic` (plus `BLOOD_TEST_TIMEOUT_MS=180000`) into
+  `target/win/env.ps1` and `target/win/env.sh` on pre-`x86-64-v3` hosts. Pass
+  `-BaselineCpu` to opt in on a modern PC as well.
+- `scripts/lib/cpu.sh`, `scripts/lib/env.sh`, `scripts/view`,
+  `scripts/measure`, and `scripts/package-cli.sh` all apply the same baseline
+  policy automatically (honoring `BLOODSHOT_BASELINE_CPU=1` / `--baseline-cpu`
+  for portable builds, `BLOODSHOT_BASELINE_CPU=0` to opt out, and always letting
+  caller-set `BLOOD_CPU` win).
+- `src/linux/trace/scene.c` fixes a Windows `clang 23 -Werror` build failure
+  (`-Wunused-but-set-global` on POSIX-only BVH counters).
+
+**Quick start on Windows x64 (including older pre-AVX CPUs):**
+
+Install Git for Windows, [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/)
+(*Desktop development with C++* workload, which includes the Windows SDK), and
+LLVM 19+ (`winget install LLVM.LLVM`). Then, in PowerShell from the checkout root:
+
+```powershell
+# 1. One-time local setup (downloads & SHA-256-verifies Blood, wgpu-native, FFmpeg, zlib;
+#    auto-detects pre-x86-64-v3 CPUs and configures BLOOD_CPU=generic automatically)
+powershell -ExecutionPolicy Bypass -File scripts\windows-setup.ps1
+
+# 2. Build, verify, render a 1080p 3D still and a 1080p60 MP4 with audio
+.\scripts\bloodshot.cmd verify copper_relay
+.\scripts\bloodshot.cmd frame celadon f57 target\cup.png
+.\scripts\bloodshot.cmd render copper_relay target\relay.mp4             # software H.264
+.\scripts\bloodshot.cmd render copper_relay target\relay.mp4 --backend nvenc  # NVIDIA NVENC
+
+# 3. Optional: if running target\<film>.exe directly, load target\win\env.ps1 first
+#    so target\win\bin (delay-loaded wgpu_native/FFmpeg DLLs) and BLOOD_CPU are set
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+. .\target\win\env.ps1
+.\target\celadon.exe --stills target\stills --at f0,f12,f57
+```
+
+To build a portable standalone Windows CLI `.zip` (`bloodshot.exe` + runtime
+DLLs) that runs on both older and modern x86-64 CPUs:
+
+```sh
+bash scripts/package-cli.sh --target windows-x64 --baseline-cpu --version 0.1.0-local --channel dev --out target/bloodshot-windows-x64.zip
+```
+
+**Expected errors and fixes (Windows x64, tested on Windows 10 build 19045):**
+
+| Error / symptom | Cause and fix |
+| --- | --- |
+| `...cannot be loaded because running scripts is disabled` | Default PowerShell execution policy. Run setup via `powershell -ExecutionPolicy Bypass -File scripts\windows-setup.ps1`, or run `Set-ExecutionPolicy -Scope Process Bypass` before `. .\target\win\env.ps1`. |
+| `windows-setup: missing ...tar.exe` or `curl.exe` | Windows 10 1803+ ships both in `System32`; on older or trimmed images enable them in *Optional Features* or install Git for Windows / `winget install curl.curl` and re-run. |
+| `windows-setup: clang.exe not found` | Install LLVM 19+ (`winget install LLVM.LLVM`); setup auto-detects `C:\Program Files\LLVM\bin` or honors `BLOOD_CC`. |
+| `windows-setup: Visual Studio C++ Build Tools not found` / SDK missing | Install *Visual Studio 2022 Build Tools* with the *Desktop development with C++* workload (includes the Windows 10/11 SDK). |
+| SHA-256 mismatch during download | Corrupted or intercepted download — delete the partial archive under `target\win\downloads` and re-run; check proxy/antivirus inspection. |
+| Executable exits with `0xC000001D` (`STATUS_ILLEGAL_INSTRUCTION`) | Built without `BLOOD_CPU=generic` on a pre-`x86-64-v3` CPU. Re-run `scripts\windows-setup.ps1` and build via `.\scripts\bloodshot.cmd` (or after `. .\target\win\env.ps1`). |
+| `0xC06D007E` when running `target\<film>.exe` directly | Delay-loaded `wgpu_native.dll` / FFmpeg DLLs live in `target\win\bin`. Run via `.\scripts\bloodshot.cmd` or dot-source `. .\target\win\env.ps1` first. |
+| `bloodshot check` failures on Windows / older hardware | Expected for macOS-only Metal-comparison GPU tests (`gpu_gfx_tests`, `gpu_cinema_math_tests`). Baseline mode raises `BLOOD_TEST_TIMEOUT_MS` to `180000` (3 min) to avoid false timeouts on slow CPUs. |
+
+**Hardware & tuning notes:**
+
+- **GPU rendering still uses your GPU:** Even on a 2010 CPU, `Scene3D` path
+  tracing runs on a Vulkan/D3D12 GPU via `wgpu-native` when supported (verified
+  on an NVIDIA GeForce GTX 1080: `BLOODSHOT_GPU_INFO=1` logs `Vulkan NVIDIA
+  GeForce GTX 1080`, rendering 1080p 48-spp `celadon` in ~17 s; `--backend nvenc`
+  encodes 1080p60 `copper_relay` with 8× shutter blur + 48 kHz AAC at ~6.8 fps).
+- **Optional local CPU tuning:** `BLOOD_CPU=generic` targets baseline x86-64
+  (SSE2) so binaries work on every 64-bit x86 CPU. On CPUs with SSE4.2 + POPCNT
+  (Nehalem, Westmere, Sandy Bridge, Ivy Bridge, Bulldozer) you can optionally
+  set `BLOOD_CPU=x86-64-v2` (or `BLOOD_CPU=native`) for local-only builds.
+- **Linux note:** `BLOOD_CPU=generic` is platform-neutral at the Blood compiler
+  level, but upstream's prebuilt `linux-x86_64` `blood` compiler binary itself
+  requires `x86-64-v3` (see [docs/setup.md](docs/setup.md#linux-headless)). Only
+  Windows x64 has been verified end-to-end on pre-AVX hardware.
+- **AVX2 machines unaffected:** Hosts that pass the `x86-64-v3` probe keep the
+  upstream `-march=x86-64-v3` default automatically.
 
 ## Model and light in 3D
 
