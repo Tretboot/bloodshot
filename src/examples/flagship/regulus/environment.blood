@@ -1,0 +1,568 @@
+/// Procedural PBR textures, pure-black sparse starry HDR sky, hangar bay interior
+/// (with shadow-casting overhead ceiling gantries), colossal exterior space station,
+/// and orbital crescent planet for the Shot 4 Wren undocking flyby.
+/// All maps and materials stay 100% wgpu-GPU compatible (zero MatExt/weather/masks fallback).
+namespace bloodshot.regulus
+
+priv struct StationAssets {
+    priv hull_albedo: bloodshot.Map3D
+    priv hull_rough: bloodshot.Map3D
+    priv hull_normal: bloodshot.Map3D
+    priv deck_albedo: bloodshot.Map3D
+    priv deck_rough: bloodshot.Map3D
+    priv deck_normal: bloodshot.Map3D
+    priv station_windows: bloodshot.Map3D
+    priv planet_albedo: bloodshot.Map3D
+    priv planet_rough: bloodshot.Map3D
+    priv planet_normal: bloodshot.Map3D
+    priv starfield_hdr: bloodshot.Map3D
+    priv hangar_deck: bloodshot.MeshId
+    priv hangar_structure: bloodshot.MeshId
+    priv hangar_trusses: bloodshot.MeshId
+    priv hangar_pad_amber: bloodshot.MeshId
+    priv hangar_runway_cyan: bloodshot.MeshId
+    priv hangar_beacons_magenta: bloodshot.MeshId
+    priv hangar_ceiling_fixtures: bloodshot.MeshId
+    priv station_hull: bloodshot.MeshId
+    priv station_dark_ribs: bloodshot.MeshId
+    priv station_window_panels: bloodshot.MeshId
+    priv station_red_beacons: bloodshot.MeshId
+    priv planet_sphere: bloodshot.MeshId
+    priv light_panel: bloodshot.MeshId
+}
+
+priv fn bake_hull_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D, bloodshot.Map3D, bloodshot.Map3D) fails { bloodshot.Error } {
+    let dim = 512u32
+    let n = bloodshot.Noise { seed: 4109u32 }
+    let base_noise = bloodshot.fbm_tile(dim, dim, 6u32, 4u32, 101u32)
+    let streak = bloodshot.fbm_tile(dim, dim, 14u32, 3u32, 211u32)
+
+    let albedo = bloodshot.Color2D.zeros(dim, dim)
+    let rough = bloodshot.Field2D.zeros(dim, dim)
+    let height = bloodshot.Field2D.fill(dim, dim, 0.5)
+
+    for y in 0u32..dim {
+        let yf = y.to_f32()
+        for x in 0u32..dim {
+            let xf = x.to_f32()
+            let idx = y.to_u64() * dim.to_u64() + x.to_u64()
+            let bn = base_noise.data[idx]
+            let st = streak.data[idx]
+
+            let gx = x % 128u32
+            let gy = y % 128u32
+            let sub_x = x % 64u32
+            let tile_id = (x / 128u32) * 7u32 + (y / 128u32) * 13u32
+            let panel_tone = 0.88 + 0.22 * n.hash1(tile_id)
+
+            let seam_main = gx <= 2u32 || gy <= 2u32
+            let seam_sub = sub_x == 0u32 && ((y / 128u32) % 2u32 == 0u32)
+            let is_seam = seam_main || seam_sub
+
+            let near_edge = (gx == 10u32 || gx == 118u32) && (gy % 24u32 == 12u32)
+            let near_edge_h = (gy == 10u32 || gy == 118u32) && (gx % 24u32 == 12u32)
+            let is_rivet = !is_seam && (near_edge || near_edge_h)
+
+            let fine = 0.94 + 0.08 * (bn - 0.5) + 0.05 * (st - 0.5)
+            let shade = if is_seam { 0.34 } else if is_rivet { 0.62 } else { panel_tone * fine }
+
+            albedo.set(x, y, bloodshot.Rgba2D {
+                r: ui.clamp01(0.28 * shade)
+                g: ui.clamp01(0.32 * shade)
+                b: ui.clamp01(0.37 * shade)
+                a: 1.0
+            })
+            let rv = if is_seam { 0.78 } else { ui.clamp01(0.24 + 0.14 * (1.0 - panel_tone) + 0.12 * bn) }
+            rough.set(x, y, rv)
+            let hv = if is_seam { 0.10 } else if is_rivet { 0.32 } else { 0.56 + 0.04 * (bn - 0.5) + 0.015 * std.f32.sin(yf * 0.35 + xf * 0.02) }
+            height.set(x, y, hv)
+        }
+    }
+
+    (albedo.upload_srgb(mut g)?, rough.upload_linear(mut g)?, height.to_normal(3.6, .Repeat).upload_normal16(mut g)?)
+}
+
+priv fn bake_deck_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D, bloodshot.Map3D, bloodshot.Map3D) fails { bloodshot.Error } {
+    let dim = 512u32
+    let n = bloodshot.Noise { seed: 7331u32 }
+    let scuff = bloodshot.fbm_tile(dim, dim, 5u32, 4u32, 307u32)
+    let oil = bloodshot.fbm_tile(dim, dim, 11u32, 3u32, 619u32)
+
+    let albedo = bloodshot.Color2D.zeros(dim, dim)
+    let rough = bloodshot.Field2D.zeros(dim, dim)
+    let height = bloodshot.Field2D.fill(dim, dim, 0.5)
+
+    for y in 0u32..dim {
+        for x in 0u32..dim {
+            let idx = y.to_u64() * dim.to_u64() + x.to_u64()
+            let sc = scuff.data[idx]
+            let oi = oil.data[idx]
+
+            let gx = x % 128u32
+            let gy = y % 64u32
+            let is_joint = gx <= 2u32 || gy <= 1u32
+            let plate_var = 0.84 + 0.28 * n.hash1((x / 128u32) * 19u32 + (y / 64u32) * 31u32)
+
+            let base = if is_joint { 0.20 } else { plate_var * (0.76 + 0.34 * sc) }
+            albedo.set(x, y, bloodshot.Rgba2D {
+                r: ui.clamp01(0.075 * base)
+                g: ui.clamp01(0.085 * base)
+                b: ui.clamp01(0.102 * base)
+                a: 1.0
+            })
+            let rval = if is_joint { 0.84 } else { ui.clamp01(0.18 + 0.36 * oi + 0.10 * (1.0 - sc)) }
+            rough.set(x, y, rval)
+            let hval = if is_joint { 0.08 } else { 0.55 + 0.05 * sc }
+            height.set(x, y, hval)
+        }
+    }
+
+    (albedo.upload_srgb(mut g)?, rough.upload_linear(mut g)?, height.to_normal(4.2, .Repeat).upload_normal16(mut g)?)
+}
+
+priv fn bake_station_window_map(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let dim = 512u32
+    let n = bloodshot.Noise { seed: 9012u32 }
+    let img = bloodshot.Color2D.zeros(dim, dim)
+
+    for row in 0u32..32u32 {
+        let band_on = n.hash1(row * 17u32 + 3u32)
+        if band_on < 0.40 { continue }
+        let y0 = row * 16u32 + 6u32
+        for col in 0u32..64u32 {
+            let h = n.hash1(row * 131u32 + col * 29u32 + 11u32)
+            if h < 0.74 { continue }
+            let tint_h = n.hash1(row * 71u32 + col * 53u32 + 5u32)
+            let bright = 0.58 + 0.92 * ((h - 0.74) / 0.26)
+            let col_rgb = if tint_h > 0.34 {
+                bloodshot.Rgba2D { r: 1.0 * bright, g: 0.72 * bright, b: 0.34 * bright, a: 1.0 }
+            } else {
+                bloodshot.Rgba2D { r: 0.42 * bright, g: 0.88 * bright, b: 1.0 * bright, a: 1.0 }
+            }
+            let x0 = col * 8u32 + 2u32
+            for dy in 0u32..2u32 {
+                for dx in 0u32..4u32 {
+                    img.set(x0 + dx, y0 + dy, col_rgb)
+                }
+            }
+        }
+    }
+    img.upload_srgb(mut g)?
+}
+
+/// Procedural oceanic-desert terrestrial world with curl-warped cyclone cloud bands and surface relief.
+priv fn bake_planet_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D, bloodshot.Map3D, bloodshot.Map3D) fails { bloodshot.Error } {
+    let w = 1024u32
+    let h = 512u32
+    let land = bloodshot.fbm_tile(w, h, 4u32, 5u32, 811u32).curl_warp(3u32, 0.032, 863u32, .Repeat)
+    let detail = bloodshot.fbm_tile(w, h, 16u32, 4u32, 919u32)
+    let cloud_a = bloodshot.fbm_tile(w, h, 5u32, 5u32, 1021u32).curl_warp(4u32, 0.055, 1301u32, .Repeat)
+    let cloud_b = bloodshot.fbm_tile(w, h, 13u32, 4u32, 1153u32).curl_warp(8u32, 0.030, 1409u32, .Repeat)
+
+    let albedo = bloodshot.Color2D.zeros(w, h)
+    let rough = bloodshot.Field2D.zeros(w, h)
+    let relief = bloodshot.Field2D.zeros(w, h)
+
+    for y in 0u32..h {
+        let v = (y.to_f32() + 0.5) / h.to_f32()
+        let lat = std.f32.abs(v - 0.5) * 2.0
+        for x in 0u32..w {
+            let idx = y.to_u64() * w.to_u64() + x.to_u64()
+            let ln = land.data[idx] + 0.26 * (detail.data[idx] - 0.5)
+            let cl_raw = 0.65 * cloud_a.data[idx] + 0.35 * cloud_b.data[idx]
+            let cl = ui.clamp01((cl_raw - 0.51) * 3.4)
+
+            // Deep sapphire oceans, turquoise coastal shelves, warm burnt-copper continents & polar ice.
+            let ocean = vec(0.020, 0.068, 0.165)
+            let shallow = vec(0.048, 0.175, 0.285)
+            let desert = vec(0.46, 0.25, 0.12)
+            let highland = vec(0.22, 0.14, 0.09)
+            let polar = vec(0.76, 0.82, 0.88)
+
+            let land_t = ui.clamp01((ln - 0.47) * 9.5)
+            let sea_col = ocean.lerp(shallow, ui.clamp01((ln - 0.37) * 9.0))
+            let terrain_col = desert.lerp(highland, ui.clamp01((detail.data[idx] - 0.44) * 3.4))
+            let surf = sea_col.lerp(terrain_col, land_t)
+            let ice_t = ui.clamp01((lat - 0.77) * 5.2)
+            let surf_ice = surf.lerp(polar, ice_t)
+
+            // Swirling high-altitude atmospheric cyclone clouds (subtle pale cream-azure).
+            let cloud_col = vec(0.88, 0.92, 0.97)
+            let final_col = surf_ice.lerp(cloud_col, cl * 0.86)
+
+            albedo.set(x, y, bloodshot.Rgba2D { r: final_col.x, g: final_col.y, b: final_col.z, a: 1.0 })
+            let r_base = 0.24 + 0.62 * land_t
+            let r_final = r_base + (0.90 - r_base) * cl
+            rough.set(x, y, ui.clamp01(r_final))
+            relief.set(x, y, ui.clamp01(0.30 * land_t * detail.data[idx] + 0.70 * cl))
+        }
+    }
+    (albedo.upload_srgb(mut g)?, rough.upload_linear(mut g)?, relief.to_normal(2.2, .Repeat).upload_normal16(mut g)?)
+}
+
+/// Pure-black space backdrop with crisp astronomical pinpoint stars (zero plus-sign artifacts).
+priv fn bake_starfield_hdr(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let w = 2048u32
+    let h = 1024u32
+    let sky = bloodshot.Color2D.fill(w, h, bloodshot.Rgba2D { r: 0.00003, g: 0.00005, b: 0.00009, a: 1.0 })
+    let n = bloodshot.Noise { seed: 202607u32 }
+
+    // 440 uniformly sphere-distributed pinpoint stars against deep space black.
+    for i in 0u32..440u32 {
+        let u = n.hash1(i * 5u32 + 1u32)
+        let cos_theta = 1.0 - 2.0 * n.hash1(i * 5u32 + 2u32)
+        let v = std.f32.acos(std.f32.clamp(cos_theta, -1.0, 1.0)) / std.f32.PI
+        let mag = n.hash1(i * 5u32 + 3u32)
+        let temp = n.hash1(i * 5u32 + 4u32)
+
+        let lum = if mag > 0.90 {
+            1.8 + 3.4 * ((mag - 0.90) / 0.10)
+        } else {
+            0.22 + 0.95 * mag * mag
+        }
+        let tint = if temp < 0.28 {
+            vec(0.74, 0.86, 1.0)
+        } else if temp < 0.78 {
+            vec(0.98, 0.98, 1.0)
+        } else {
+            vec(1.0, 0.84, 0.64)
+        }
+
+        let px = std.f32.min((w - 1u32).to_f32(), u * w.to_f32()).to_u32()
+        let py = std.f32.min((h - 1u32).to_f32(), v * h.to_f32()).to_u32()
+        let c = bloodshot.Rgba2D { r: tint.x * lum, g: tint.y * lum, b: tint.z * lum, a: 1.0 }
+        sky.set(px, py, c)
+    }
+    sky.upload_env_hdr(mut g)?
+}
+
+priv fn build_hangar_deck() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_world_uv(vec(-16.5, -0.6, -18.5), vec(16.5, 0.0, 18.2), 0.22)
+    m.push_beveled_aabb(vec(-16.4, 0.0, -18.0), vec(-13.8, 0.32, 17.8), 0.06, 1)
+    m.push_beveled_aabb(vec(13.8, 0.0, -18.0), vec(16.4, 0.32, 17.8), 0.06, 1)
+    let ring = bloodshot.Mesh3D.ring(4.15, 4.65, 0.055, 0.015, 8)
+    m.push_mesh(ring, bloodshot.Transform3D.at(vec(0.0, 0.028, -4.0)).yaw(std.f32.PI / 8.0))
+    m
+}
+
+priv fn build_hangar_structure() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_world_uv(vec(-17.4, -0.5, -18.5), vec(-16.2, 12.8, 18.2), 0.18)
+    m.push_box_world_uv(vec(16.2, -0.5, -18.5), vec(17.4, 12.8, 18.2), 0.18)
+    m.push_box_world_uv(vec(-17.0, -0.5, -19.2), vec(17.0, 12.8, -18.2), 0.18)
+    m.push_beveled_aabb(vec(-9.5, 0.0, -18.2), vec(-0.25, 8.8, -17.55), 0.12, 1)
+    m.push_beveled_aabb(vec(0.25, 0.0, -18.2), vec(9.5, 8.8, -17.55), 0.12, 1)
+    m.push_box_world_uv(vec(-17.4, 12.6, -19.0), vec(17.4, 13.8, 18.2), 0.16)
+
+    let rib_zs = [-12.5f32, -5.0f32, 2.5f32, 10.0f32, 17.2f32]
+    for rz in rib_zs {
+        m.push_beveled_aabb(vec(-16.2, 0.0, rz - 0.55), vec(-14.6, 12.6, rz + 0.55), 0.09, 1)
+        m.push_beveled_aabb(vec(14.6, 0.0, rz - 0.55), vec(16.2, 12.6, rz + 0.55), 0.09, 1)
+        m.push_strut(vec(-14.9, 8.4, rz), vec(-11.4, 12.2, rz), 0.48, 0.48)
+        m.push_strut(vec(14.9, 8.4, rz), vec(11.4, 12.2, rz), 0.48, 0.48)
+        m.push_beveled_aabb(vec(-15.0, 11.45, rz - 0.52), vec(15.0, 12.6, rz + 0.52), 0.08, 1)
+    }
+
+    m.push_beveled_aabb(vec(-16.2, 4.35, -16.8), vec(-14.1, 4.60, 15.6), 0.04, 1)
+    m.push_beveled_aabb(vec(14.1, 4.35, -16.8), vec(16.2, 4.60, 15.6), 0.04, 1)
+    m.push_beveled_aabb(vec(-13.2, 0.0, -9.2), vec(-10.8, 1.85, -5.8), 0.08, 1)
+    m.push_beveled_aabb(vec(-13.0, 0.0, -4.4), vec(-11.2, 1.35, -2.0), 0.06, 1)
+    m.push_beveled_aabb(vec(-13.4, 0.0, 4.2), vec(-11.0, 2.05, 7.6), 0.08, 1)
+    m.push_tube(vec(12.2, 0.82, -10.5), vec(12.2, 0.82, -6.2), bloodshot.TubeOptions {
+        r0: 0.72, r1: 0.72, segments: 20, cap: true
+    })
+    m.push_beveled_aabb(vec(11.0, 0.0, -4.8), vec(13.3, 1.65, -2.2), 0.08, 1)
+    m.push_beveled_aabb(vec(11.2, 0.0, 5.2), vec(13.5, 1.90, 8.8), 0.08, 1)
+
+    m.push_beveled_aabb(vec(-18.2, -1.2, 17.5), vec(-14.4, 13.8, 18.7), 0.16, 1)
+    m.push_beveled_aabb(vec(14.4, -1.2, 17.5), vec(18.2, 13.8, 18.7), 0.16, 1)
+    m.push_beveled_aabb(vec(-18.2, 11.2, 17.5), vec(18.2, 14.0, 18.7), 0.16, 1)
+    m
+}
+
+priv fn build_hangar_trusses() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-6.4, 10.45, -16.5), vec(-5.95, 10.95, 16.5), 0.04, 1)
+    m.push_beveled_aabb(vec(5.95, 10.45, -16.5), vec(6.4, 10.95, 16.5), 0.04, 1)
+
+    let slat_zs = [
+        -6.6f32, -5.2f32, -3.4f32, -1.8f32
+        0.8f32, 2.2f32, 3.8f32, 5.4f32, 7.0f32
+        10.6f32, 12.0f32, 13.6f32, 15.0f32
+    ]
+    for sz in slat_zs {
+        m.push_beveled_aabb(vec(-6.4, 10.45, sz - 0.22), vec(6.4, 10.90, sz + 0.22), 0.025, 1)
+    }
+    m.push_strut(vec(-6.1, 10.72, -1.8), vec(6.1, 10.72, 2.2), 0.14, 0.16)
+    m.push_strut(vec(6.1, 10.72, 3.8), vec(-6.1, 10.72, 7.0), 0.14, 0.16)
+    m.push_strut(vec(-6.1, 10.72, 10.6), vec(6.1, 10.72, 15.0), 0.14, 0.16)
+    m
+}
+
+priv fn build_hangar_pad_amber() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let angles = [0.0f32, 0.7854f32, 1.5708f32, 2.3562f32, 3.1416f32, 3.9270f32, 4.7124f32, 5.4978f32]
+    for a in angles {
+        let cx = 4.35 * std.f32.cos(a)
+        let cz = -4.0 + 4.35 * std.f32.sin(a)
+        m.push_box_xform(vec(1.05, 0.03, 0.16), bloodshot.Transform3D.at(vec(cx, 0.045, cz)).yaw(-a + std.f32.PI * 0.5), 1.0)
+    }
+    m.push_box_xform(vec(0.12, 0.18, 5.5), bloodshot.Transform3D.at(vec(-16.12, 3.8, 4.0)), 1.0)
+    m.push_box_xform(vec(0.12, 0.18, 5.5), bloodshot.Transform3D.at(vec(16.12, 3.8, 4.0)), 1.0)
+    m
+}
+
+priv fn build_hangar_runway_cyan() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0..7 {
+        let z = 1.4 + i.to_f32() * 2.45
+        m.push_box_xform(vec(0.18, 0.025, 1.45), bloodshot.Transform3D.at(vec(-2.65, 0.015, z)), 1.0)
+        m.push_box_xform(vec(0.18, 0.025, 1.45), bloodshot.Transform3D.at(vec(2.65, 0.015, z)), 1.0)
+    }
+    m.push_box_xform(vec(0.14, 7.6, 0.24), bloodshot.Transform3D.at(vec(-14.52, 5.2, 12.6)), 1.0)
+    m.push_box_xform(vec(0.14, 7.6, 0.24), bloodshot.Transform3D.at(vec(14.52, 5.2, 12.6)), 1.0)
+    m
+}
+
+priv fn build_hangar_beacons_magenta() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_xform(vec(0.24, 9.6, 0.28), bloodshot.Transform3D.at(vec(-14.32, 5.8, 17.65)), 1.0)
+    m.push_box_xform(vec(0.24, 9.6, 0.28), bloodshot.Transform3D.at(vec(14.32, 5.8, 17.65)), 1.0)
+    m.push_box_xform(vec(26.0, 0.24, 0.24), bloodshot.Transform3D.at(vec(0.0, 11.12, 17.65)), 1.0)
+    m
+}
+
+priv fn build_hangar_ceiling_fixtures() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_xform(vec(7.5, 0.14, 2.2), bloodshot.Transform3D.at(vec(0.0, 12.48, -4.0)), 1.0)
+    m.push_box_xform(vec(8.2, 0.14, 2.4), bloodshot.Transform3D.at(vec(0.0, 12.48, 4.2)), 1.0)
+    m.push_box_xform(vec(9.5, 0.14, 2.0), bloodshot.Transform3D.at(vec(0.0, 12.48, 12.6)), 1.0)
+    m
+}
+
+priv fn build_station_hull() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-44.0, -14.0, -8.0), vec(-17.8, 22.0, 18.6), 0.75, 1)
+    m.push_beveled_aabb(vec(17.8, -14.0, -8.0), vec(44.0, 22.0, 18.6), 0.75, 1)
+    m.push_beveled_aabb(vec(-44.0, 13.4, -8.0), vec(44.0, 28.0, 18.6), 0.75, 1)
+    m.push_beveled_aabb(vec(-44.0, -24.0, -8.0), vec(44.0, -1.0, 18.6), 0.75, 1)
+
+    m.push_beveled_aabb(vec(-112.0, -22.0, -34.0), vec(-42.0, 26.0, 13.5), 1.4, 1)
+    m.push_beveled_aabb(vec(42.0, -22.0, -34.0), vec(112.0, 26.0, 13.5), 1.4, 1)
+    m.push_beveled_aabb(vec(-154.0, -14.0, -48.0), vec(-108.0, 18.0, 6.0), 1.2, 1)
+    m.push_beveled_aabb(vec(108.0, -14.0, -48.0), vec(154.0, 18.0, 6.0), 1.2, 1)
+
+    m.push_beveled_aabb(vec(-56.0, 24.0, -44.0), vec(56.0, 44.0, 8.0), 1.2, 1)
+    m.push_beveled_aabb(vec(-28.0, 42.0, -38.0), vec(34.0, 58.0, 2.0), 1.0, 1)
+    m.push_beveled_aabb(vec(-88.0, 24.0, -32.0), vec(-52.0, 38.0, 4.0), 0.9, 1)
+    m.push_beveled_aabb(vec(58.0, 24.0, -36.0), vec(92.0, 40.0, 4.0), 0.9, 1)
+
+    m.push_beveled_aabb(vec(-58.0, -44.0, -42.0), vec(58.0, -20.0, 9.0), 1.2, 1)
+    m.push_beveled_aabb(vec(-24.0, -64.0, -34.0), vec(24.0, -42.0, 4.0), 1.0, 1)
+    m.push_beveled_aabb(vec(-96.0, -36.0, -92.0), vec(96.0, 46.0, -30.0), 1.8, 1)
+    m
+}
+
+priv fn build_station_dark_ribs() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Stepped armored docking-collar framing plates & recessed armor blocks around the hangar mouth.
+    m.push_beveled_aabb(vec(-24.0, 12.2, 17.8), vec(24.0, 15.6, 19.6), 0.30, 1)
+    m.push_beveled_aabb(vec(-24.0, -4.6, 17.8), vec(24.0, -1.0, 19.6), 0.30, 1)
+    m.push_beveled_aabb(vec(-24.0, -4.6, 17.8), vec(-18.2, 15.6, 19.6), 0.30, 1)
+    m.push_beveled_aabb(vec(18.2, -4.6, 17.8), vec(24.0, 15.6, 19.6), 0.30, 1)
+
+    // Multi-scale armored plating & mechanical greeble modules breaking up the broad front facade.
+    for x in [-38.0f32, -28.0f32, 28.0f32, 38.0f32] {
+        m.push_beveled_aabb(vec(x - 3.6, 16.5, 18.2), vec(x + 3.6, 24.5, 20.2), 0.25, 1)
+        m.push_beveled_aabb(vec(x - 3.2, -19.0, 18.2), vec(x + 3.2, -9.5, 20.2), 0.25, 1)
+    }
+    // External heavy conduit pipes & lateral reactor drums flanking the docking collar.
+    m.push_tube(vec(-41.0, 10.0, 19.0), vec(-41.0, -10.0, 19.0), bloodshot.TubeOptions { r0: 1.15, r1: 1.15, segments: 16, cap: true })
+    m.push_tube(vec(41.0, 10.0, 19.0), vec(41.0, -10.0, 19.0), bloodshot.TubeOptions { r0: 1.15, r1: 1.15, segments: 16, cap: true })
+    m.push_tube(vec(-16.0, 21.0, 19.0), vec(16.0, 21.0, 19.0), bloodshot.TubeOptions { r0: 0.95, r1: 0.95, segments: 16, cap: true })
+    m.push_tube(vec(-16.0, -15.0, 19.0), vec(16.0, -15.0, 19.0), bloodshot.TubeOptions { r0: 0.95, r1: 0.95, segments: 16, cap: true })
+    // Twin industrial propellant spheres tucked into the lateral docking bays.
+    let tank = bloodshot.Mesh3D.icosphere(4.6, 2)
+    m.push_mesh(tank, bloodshot.Transform3D.at(vec(-52.0, -16.0, 15.5)))
+    m.push_mesh(tank, bloodshot.Transform3D.at(vec(52.0, -16.0, 15.5)))
+    m.push_mesh(tank, bloodshot.Transform3D.at(vec(-64.0, -16.0, 15.5)))
+    m.push_mesh(tank, bloodshot.Transform3D.at(vec(64.0, -16.0, 15.5)))
+
+    // Structural vertical buttresses & recessed window-gallery mullion frames across all decks!
+    for x in [-96.0f32, -68.0f32, -32.0f32, 32.0f32, 68.0f32, 96.0f32] {
+        m.push_beveled_aabb(vec(x - 2.4, -24.0, 11.5), vec(x + 2.4, 28.0, 19.8), 0.35, 1)
+    }
+    for x in [-44.0f32, -22.0f32, 0.0f32, 22.0f32, 44.0f32] {
+        m.push_beveled_aabb(vec(x - 1.1, 25.5, 7.6), vec(x + 1.1, 42.5, 9.6), 0.18, 1)
+        m.push_beveled_aabb(vec(x - 1.1, -41.0, 8.6), vec(x + 1.1, -22.5, 10.6), 0.18, 1)
+    }
+    // Horizontal armor trench ribs & upper bridge observation cornice.
+    m.push_beveled_aabb(vec(-138.0, 14.2, 12.0), vec(-22.0, 17.8, 20.4), 0.35, 1)
+    m.push_beveled_aabb(vec(22.0, 14.2, 12.0), vec(138.0, 17.8, 20.4), 0.35, 1)
+    m.push_beveled_aabb(vec(-138.0, -10.2, 12.0), vec(-22.0, -6.5, 20.4), 0.35, 1)
+    m.push_beveled_aabb(vec(22.0, -10.2, 12.0), vec(138.0, -6.5, 20.4), 0.35, 1)
+    m.push_beveled_aabb(vec(-52.0, 41.2, 7.2), vec(52.0, 43.8, 10.2), 0.25, 1)
+    m.push_beveled_aabb(vec(-52.0, 25.0, 7.2), vec(52.0, 27.4, 10.2), 0.25, 1)
+    m.push_beveled_aabb(vec(-52.0, -24.5, 8.2), vec(52.0, -22.0, 11.2), 0.25, 1)
+    m.push_beveled_aabb(vec(-52.0, -41.2, 8.2), vec(52.0, -38.6, 11.2), 0.25, 1)
+
+    // Sleeker tapered forward approach docking arms flanking the bay opening.
+    m.push_tube(vec(-25.0, 16.5, 18.5), vec(-31.0, 20.5, 31.5), bloodshot.TubeOptions { r0: 1.05, r1: 0.42, segments: 8, cap: true })
+    m.push_tube(vec(25.0, 16.5, 18.5), vec(31.0, 20.5, 31.5), bloodshot.TubeOptions { r0: 1.05, r1: 0.42, segments: 8, cap: true })
+    m.push_tube(vec(-25.0, -4.5, 18.5), vec(-31.0, -8.5, 30.0), bloodshot.TubeOptions { r0: 1.05, r1: 0.42, segments: 8, cap: true })
+    m.push_tube(vec(25.0, -4.5, 18.5), vec(31.0, -8.5, 30.0), bloodshot.TubeOptions { r0: 1.05, r1: 0.42, segments: 8, cap: true })
+
+    // Giant dorsal communications spires, radar dish domes & ventral antenna needles.
+    m.push_tube(vec(18.0, 56.0, -12.0), vec(18.0, 82.0, -12.0), bloodshot.TubeOptions { r0: 1.4, r1: 0.35, segments: 12, cap: true })
+    m.push_tube(vec(-16.0, 56.0, -14.0), vec(-16.0, 74.0, -14.0), bloodshot.TubeOptions { r0: 1.0, r1: 0.28, segments: 12, cap: true })
+    m.push_tube(vec(74.0, 38.0, -14.0), vec(74.0, 62.0, -14.0), bloodshot.TubeOptions { r0: 1.1, r1: 0.30, segments: 12, cap: true })
+    m.push_tube(vec(-72.0, 36.0, -14.0), vec(-72.0, 58.0, -14.0), bloodshot.TubeOptions { r0: 1.0, r1: 0.28, segments: 12, cap: true })
+    m.push_tube(vec(0.0, -62.0, -14.0), vec(0.0, -78.0, -14.0), bloodshot.TubeOptions { r0: 1.6, r1: 0.40, segments: 12, cap: true })
+    let dome = bloodshot.Mesh3D.icosphere(4.2, 2)
+    m.push_mesh(dome, bloodshot.Transform3D.at(vec(-68.0, 38.5, -6.0)))
+    m.push_mesh(dome, bloodshot.Transform3D.at(vec(72.0, 40.5, -6.0)))
+
+    // Massive angled solar/thermal radiator fins on the outer flanks.
+    m.push_beveled_box(vec(36.0, 1.4, 18.0), 0.25, 1, bloodshot.Transform3D.at(vec(-148.0, 26.0, -22.0)).rotated_about(vec(0.0, 0.0, 1.0), 0.38))
+    m.push_beveled_box(vec(36.0, 1.4, 18.0), 0.25, 1, bloodshot.Transform3D.at(vec(148.0, 26.0, -22.0)).rotated_about(vec(0.0, 0.0, 1.0), -0.38))
+    m
+}
+
+priv fn build_station_window_panels() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let z0 = bloodshot.UV3D { u: 0.0, v: 0.0 }
+    let z1 = bloodshot.UV3D { u: 2.0, v: 1.0 }
+    let z2 = bloodshot.UV3D { u: 1.0, v: 1.0 }
+
+    m.push_quad([vec(-106.0, -4.0, 13.8), vec(-46.0, -4.0, 13.8), vec(-46.0, 13.0, 13.8), vec(-106.0, 13.0, 13.8)], z0, z1)
+    m.push_quad([vec(46.0, -4.0, 13.8), vec(106.0, -4.0, 13.8), vec(106.0, 13.0, 13.8), vec(46.0, 13.0, 13.8)], z0, z1)
+    m.push_quad([vec(-48.0, 27.0, 8.3), vec(48.0, 27.0, 8.3), vec(48.0, 41.0, 8.3), vec(-48.0, 41.0, 8.3)], z0, z1)
+    m.push_quad([vec(-24.0, 44.0, 2.3), vec(28.0, 44.0, 2.3), vec(28.0, 55.0, 2.3), vec(-24.0, 55.0, 2.3)], z0, z2)
+    m.push_quad([vec(-46.0, -39.0, 9.3), vec(46.0, -39.0, 9.3), vec(46.0, -24.0, 9.3), vec(-46.0, -24.0, 9.3)], z0, z1)
+    m
+}
+
+priv fn build_station_red_beacons() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let bulb = bloodshot.Mesh3D.icosphere(0.42, 1)
+    let pts = [
+        vec(18.0, 82.4, -12.0), vec(-16.0, 74.4, -14.0)
+        vec(74.0, 62.4, -14.0), vec(-72.0, 58.4, -14.0)
+        vec(-31.2, 20.6, 31.8), vec(31.2, 20.6, 31.8)
+        vec(-31.2, -8.6, 30.3), vec(31.2, -8.6, 30.3)
+        vec(0.0, -78.4, -14.0)
+    ]
+    for p in pts { m.push_mesh(bulb, bloodshot.Transform3D.at(p)) }
+    m
+}
+
+priv fn build_station_assets(mut g: bloodshot.Geometry3D) -> StationAssets fails { bloodshot.Error } {
+    let (hull_albedo, hull_rough, hull_normal) = bake_hull_maps(mut g)?
+    let (deck_albedo, deck_rough, deck_normal) = bake_deck_maps(mut g)?
+    let station_windows = bake_station_window_map(mut g)?
+    let (planet_albedo, planet_rough, planet_normal) = bake_planet_maps(mut g)?
+    let starfield_hdr = bake_starfield_hdr(mut g)?
+
+    StationAssets {
+        hull_albedo, hull_rough, hull_normal
+        deck_albedo, deck_rough, deck_normal
+        station_windows, planet_albedo, planet_rough, planet_normal, starfield_hdr
+        hangar_deck: g.add(build_hangar_deck())
+        hangar_structure: g.add(build_hangar_structure())
+        hangar_trusses: g.add(build_hangar_trusses())
+        hangar_pad_amber: g.add(build_hangar_pad_amber())
+        hangar_runway_cyan: g.add(build_hangar_runway_cyan())
+        hangar_beacons_magenta: g.add(build_hangar_beacons_magenta())
+        hangar_ceiling_fixtures: g.add(build_hangar_ceiling_fixtures())
+        station_hull: g.add(build_station_hull())
+        station_dark_ribs: g.add(build_station_dark_ribs())
+        station_window_panels: g.add(build_station_window_panels())
+        station_red_beacons: g.add(build_station_red_beacons())
+        planet_sphere: g.add(bloodshot.Mesh3D.sphere(1.0, 4))
+        light_panel: g.add(bloodshot.Mesh3D.panel())
+    }
+}
+
+priv fn emit_environment(mut s: bloodshot.Scene3D, assets: StationAssets, t: f32, shot: u8) {
+    let id = bloodshot.Transform3D {}
+
+    // Shot 4: Deep-space orbital flyby past the sunlit crescent planet (only planet + stars!).
+    if shot == 3u8 {
+        let planet_xf = bloodshot.Transform3D.at(vec(494.0, -52.0, 272.0))
+            .scaled(158.0, 158.0, 158.0)
+            .yaw(0.55 + 0.015 * (t - 7.80))
+            .pitch(0.18)
+        let planet_mat = bloodshot.Material3D {
+            albedo: vec(1.0, 1.0, 1.0), metallic: 0.0, roughness: 0.90
+            albedo_map: assets.planet_albedo, roughness_map: assets.planet_rough
+            normal_map: assets.planet_normal, normal_strength: 0.65
+        }
+        s.instance(assets.planet_sphere, planet_xf, planet_mat)
+        return
+    }
+
+    let deck_mat = bloodshot.Material3D {
+        albedo: vec(1.0, 1.0, 1.0), metallic: 0.50, roughness: 0.88
+        albedo_map: assets.deck_albedo, roughness_map: assets.deck_rough
+        normal_map: assets.deck_normal, normal_strength: 0.90, uv_scale: 1.0
+    }
+    let wall_mat = bloodshot.Material3D {
+        albedo: vec(0.26, 0.29, 0.34), metallic: 0.58, roughness: 0.86
+        albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
+        normal_map: assets.hull_normal, normal_strength: 0.72, uv_scale: 0.65
+    }
+    let truss_mat = bloodshot.Material3D {
+        albedo: vec(0.09, 0.10, 0.12), metallic: 0.78, roughness: 0.44
+    }
+    let pad_amber_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(7.0, 3.2, 0.36)
+    }
+    let runway_cyan_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(0.45, 5.8, 8.2)
+    }
+    let beacon_pulse = 0.72 + 0.28 * std.f32.sin(t * 5.2)
+    let magenta_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(8.8 * beacon_pulse, 0.75 * beacon_pulse, 4.4 * beacon_pulse)
+    }
+    let ceiling_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(9.5, 10.5, 12.0)
+    }
+
+    s.instance(assets.hangar_deck, id, deck_mat)
+    s.instance(assets.hangar_structure, id, wall_mat)
+    s.instance(assets.hangar_trusses, id, truss_mat)
+    s.instance(assets.hangar_pad_amber, id, pad_amber_mat)
+    s.instance(assets.hangar_runway_cyan, id, runway_cyan_mat)
+    s.instance(assets.hangar_beacons_magenta, id, magenta_mat)
+    s.instance(assets.hangar_ceiling_fixtures, id, ceiling_mat)
+
+    // Exterior colossal space station (needed in Shot 3 scale reveal & visible framing outside Shot 2).
+    if shot >= 1u8 {
+        let ext_hull_mat = bloodshot.Material3D {
+            albedo: vec(0.32, 0.35, 0.40), metallic: 0.54, roughness: 0.76
+            albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
+            normal_map: assets.hull_normal, normal_strength: 0.65, uv_scale: 0.08
+        }
+        let ext_rib_mat = bloodshot.Material3D {
+            albedo: vec(0.14, 0.16, 0.19), metallic: 0.76, roughness: 0.50
+        }
+        let ext_win_mat = bloodshot.Material3D {
+            albedo: vec(0.025, 0.030, 0.038), metallic: 0.58, roughness: 0.44
+            emission: vec(7.2, 6.4, 5.8), emissive_map: assets.station_windows
+        }
+        let ext_red_pulse = 0.45 + 0.55 * (0.5 + 0.5 * std.f32.sin(t * 3.8))
+        let ext_red_mat = bloodshot.Material3D {
+            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+            emission: vec(18.0 * ext_red_pulse, 0.9 * ext_red_pulse, 0.4 * ext_red_pulse)
+        }
+        s.instance(assets.station_hull, id, ext_hull_mat)
+        s.instance(assets.station_dark_ribs, id, ext_rib_mat)
+        s.instance(assets.station_window_panels, id, ext_win_mat)
+        s.instance(assets.station_red_beacons, id, ext_red_mat)
+    }
+}
