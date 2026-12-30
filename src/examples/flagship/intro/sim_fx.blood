@@ -8,6 +8,7 @@ namespace bloodshot.intro
 
 priv const CARGO_BAY_ORIGIN: bloodshot.V3 = bloodshot.V3 { x: -420.0, y: 0.0, z: 0.0 }
 priv const CRATE_BODY_COUNT: u32 = 12u32
+priv const GADGET_BODY_COUNT: u32 = 6u32
 priv const STRUT_BODY_COUNT: u32 = 4u32
 
 @derive(Copy)
@@ -26,11 +27,18 @@ priv struct SimAssets {
     priv cargo_bay_room: bloodshot.MeshId
     priv cargo_terminal_frame: bloodshot.MeshId
     priv cargo_terminal_screen: bloodshot.MeshId
+    priv cargo_terminal_buttons: bloodshot.MeshId
+    priv cargo_ceiling_lamp: bloodshot.MeshId
+    priv cargo_lamp_bulb: bloodshot.MeshId
     priv alloy_crate_mesh: bloodshot.MeshId
     priv plasma_barrel_mesh: bloodshot.MeshId
     priv loot_case_mesh: bloodshot.MeshId
     priv ballast_block_mesh: bloodshot.MeshId
     priv turret_pod_mesh: bloodshot.MeshId
+    priv crate_led_strip: bloodshot.MeshId
+    priv gadget_datapad_mesh: bloodshot.MeshId
+    priv gadget_cell_mesh: bloodshot.MeshId
+    priv gadget_scanner_mesh: bloodshot.MeshId
     priv crate_styles: Vec<CrateStyle>
     priv cargo_track: bloodshot.RigidTrack
     priv strut_track: bloodshot.RigidTrack
@@ -132,16 +140,40 @@ priv fn build_cargo_bay_room() -> bloodshot.Mesh3D {
     m
 }
 
-/// Heavy industrial bezel housing for the Cyberpunk cargo-deck diagnostic terminal monitor!
+/// Compact heavily-extruded 3D industrial Cyberpunk Cargo Terminal housing:
+/// deep recessed visor hood, 3D extruded cylindrical rotary knobs on left/right wings,
+/// physical lower push-button bank, angled tactical keyboard shelf & steel grab-rails!
 priv fn build_cargo_terminal_frame() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
-    m.push_beveled_aabb(vec(0.25, 1.15, -3.50), vec(2.85, 2.72, -3.28), 0.04, 1)
-    m.push_beveled_aabb(vec(0.55, 0.0, -3.48), vec(2.55, 1.18, -3.12), 0.04, 1)
+    // Pedestal trunk + main armored wall housing (`x = 0.72..2.52`, `y = 1.25..2.42`)
+    m.push_beveled_aabb(vec(0.92, 0.0, -3.48), vec(2.32, 1.28, -3.14), 0.04, 1)
+    m.push_beveled_aabb(vec(0.70, 1.24, -3.48), vec(2.54, 2.44, -3.26), 0.04, 1)
+    // Recessed screen visor hood overhanging top, left & right bezel edges (+0.16 m relief!)
+    m.push_beveled_aabb(vec(0.70, 2.34, -3.28), vec(2.54, 2.44, -3.08), 0.02, 1)
+    m.push_beveled_aabb(vec(0.70, 1.24, -3.28), vec(0.84, 2.38, -3.12), 0.02, 1)
+    m.push_beveled_aabb(vec(2.40, 1.24, -3.28), vec(2.54, 2.38, -3.12), 0.02, 1)
+    // Angled physical keyboard / switch control deck jutting out below the screen
+    m.push_beveled_box(vec(1.78, 0.10, 0.42), 0.02, 1, bloodshot.Transform3D.at(vec(1.62, 1.22, -3.04)).pitch(0.32))
+    // 3D Extruded Cylindrical Rotary Dials on left & right control wings (real silhouette depth!)
+    let dial_pts = [
+        vec(0.88, 2.18, -3.26), vec(0.88, 1.56, -3.26)
+        vec(2.36, 2.18, -3.26), vec(2.36, 1.82, -3.26), vec(2.36, 1.52, -3.26)
+    ]
+    for dp in dial_pts {
+        m.push_tube(dp, dp.add(vec(0.0, 0.0, 0.085)), bloodshot.TubeOptions { r0: 0.048, r1: 0.040, segments: 14, cap: true })
+    }
+    // 6 Extruded 3D Physical Tactile Push-Buttons along the lower keyboard deck!
+    for bi in 0..6 {
+        let bx = 1.04 + bi.to_f32() * 0.22
+        m.push_beveled_aabb(vec(bx - 0.065, 1.25, -3.22), vec(bx + 0.065, 1.32, -3.06), 0.012, 1)
+    }
+    // Side steel grab-bar guard handles flanking the monitor
+    m.push_tube(vec(0.66, 1.42, -3.06), vec(0.66, 2.24, -3.06), bloodshot.TubeOptions { r0: 0.020, r1: 0.020, segments: 10, cap: true })
+    m.push_tube(vec(2.58, 1.42, -3.06), vec(2.58, 2.24, -3.06), bloodshot.TubeOptions { r0: 0.020, r1: 0.020, segments: 10, cap: true })
     m
 }
 
-/// 16:9 UV-mapped screen quad facing `+Z` into the cargo bay (`2.28 m x 1.28 m`) displaying
-/// the glowing local ComfyUI Cyberpunk ship-schematic console (`terminal_emissive.png`)!
+/// Compact recessed 16:9 UV-mapped screen quad (`1.44 m x 0.84 m`) tucked inside the 3D visor hood!
 priv fn build_cargo_terminal_screen() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
     let uvs = [
@@ -152,10 +184,10 @@ priv fn build_cargo_terminal_screen() -> bloodshot.Mesh3D {
     ]
     m.push_quad_uv(
         [
-            vec(0.41, 1.30, -3.26)
-            vec(2.69, 1.30, -3.26)
-            vec(2.69, 2.58, -3.26)
-            vec(0.41, 2.58, -3.26)
+            vec(0.90, 1.42, -3.24)
+            vec(2.34, 1.42, -3.24)
+            vec(2.34, 2.26, -3.24)
+            vec(0.90, 2.26, -3.24)
         ],
         uvs,
         vec(0.0, 0.0, 1.0),
@@ -163,15 +195,127 @@ priv fn build_cargo_terminal_screen() -> bloodshot.Mesh3D {
     m
 }
 
-priv fn build_crate_mesh(hx: f32, hy: f32, hz: f32, bevel: f32) -> bloodshot.Mesh3D {
+/// Glowing physical console status indicator buttons along the extruded lower deck!
+priv fn build_cargo_terminal_buttons() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
-    m.push_beveled_aabb(vec(-hx, -hy, -hz), vec(hx, hy, hz), bevel, 1)
+    m.push_beveled_aabb(vec(0.84, 1.52, -3.17), vec(0.92, 1.60, -3.14), 0.008, 1)
+    m.push_beveled_aabb(vec(1.10, 1.28, -3.05), vec(1.24, 1.33, -3.00), 0.008, 1)
+    m.push_beveled_aabb(vec(1.54, 1.28, -3.05), vec(1.68, 1.33, -3.00), 0.008, 1)
+    m.push_beveled_aabb(vec(1.98, 1.28, -3.05), vec(2.12, 1.33, -3.00), 0.008, 1)
     m
 }
 
-priv fn build_barrel_mesh(r: f32, hy: f32) -> bloodshot.Mesh3D {
+/// Overhead industrial steel-cage cargo ceiling lamp fixture (pivots & arcs out during the crash!).
+priv fn build_cargo_ceiling_lamp() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
-    m.push_tube(vec(0.0, -hy, 0.0), vec(0.0, hy, 0.0), bloodshot.TubeOptions { r0: r, r1: r, segments: 18, cap: true })
+    // Suspension rod + heavy armored reflector hood + protective cage ribs (local pivot at ceiling mount!)
+    m.push_tube(vec(0.0, 0.0, 0.0), vec(0.0, -0.45, 0.0), bloodshot.TubeOptions { r0: 0.025, r1: 0.025, segments: 10, cap: true })
+    m.push_beveled_aabb(vec(-0.62, -0.58, -0.24), vec(0.62, -0.42, 0.24), 0.03, 1)
+    m.push_beveled_aabb(vec(-0.64, -0.68, -0.25), vec(-0.56, -0.54, 0.25), 0.015, 1)
+    m.push_beveled_aabb(vec( 0.56, -0.68, -0.25), vec( 0.64, -0.54, 0.25), 0.015, 1)
+    m
+}
+
+priv fn build_cargo_lamp_bulb() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(vec(-0.52, -0.62, 0.0), vec(0.52, -0.62, 0.0), bloodshot.TubeOptions { r0: 0.055, r1: 0.055, segments: 12, cap: true })
+    m
+}
+
+/// Multi-part reinforced industrial Alloy Freight Crate: corrugated core + 4 thick structural
+/// corner bumper frames + recessed forklift channels + bolted top tie-down lugs!
+priv fn build_alloy_crate_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.48, -0.40, -0.48), vec(0.48, 0.40, 0.48), 0.035, 1)
+    // Heavy protective corner exoskeleton bars
+    for sx in [-0.47f32, 0.47f32] {
+        for sz in [-0.47f32, 0.47f32] {
+            m.push_beveled_aabb(vec(sx - 0.065, -0.45, sz - 0.065), vec(sx + 0.065, 0.45, sz + 0.065), 0.015, 1)
+        }
+    }
+    m.push_beveled_aabb(vec(-0.53, 0.37, -0.53), vec(0.53, 0.45, 0.53), 0.015, 1)
+    m.push_beveled_aabb(vec(-0.53, -0.45, -0.53), vec(0.53, -0.37, 0.53), 0.015, 1)
+    // Top tie-down lock rails
+    m.push_beveled_aabb(vec(-0.34, 0.44, -0.06), vec(0.34, 0.49, 0.06), 0.01, 1)
+    m
+}
+
+/// Pressurized industrial Plasma Containment Barrel with rolled steel protection hoops,
+/// recessed upper pressure valve collar & vertical armored gauge guard!
+priv fn build_plasma_barrel_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(vec(0.0, -0.50, 0.0), vec(0.0, 0.50, 0.0), bloodshot.TubeOptions { r0: 0.33, r1: 0.33, segments: 20, cap: true })
+    let hoop = bloodshot.Mesh3D.ring(0.32, 0.38, 0.065, 0.012, 20)
+    for hy in [-0.36f32, 0.0f32, 0.36f32] {
+        m.push_mesh(hoop, bloodshot.Transform3D.at(vec(0.0, hy, 0.0)))
+    }
+    // Top recessed pressure cap + side reinforcement ribs
+    m.push_tube(vec(0.0, 0.49, 0.0), vec(0.0, 0.56, 0.0), bloodshot.TubeOptions { r0: 0.14, r1: 0.11, segments: 14, cap: true })
+    m.push_beveled_aabb(vec(-0.37, -0.44, -0.05), vec(-0.31, 0.44, 0.05), 0.01, 1)
+    m.push_beveled_aabb(vec( 0.31, -0.44, -0.05), vec( 0.37, 0.44, 0.05), 0.01, 1)
+    m
+}
+
+/// Popped-Open Hinged Contraband Pelican Case (`SmuggleLoot`): reinforced lower hull +
+/// latch clamps + ajar hinged top lid that flew open during crash impact (spilling gadgets)!
+priv fn build_loot_case_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Base hard-shell case with armored side ribs & metal latches
+    m.push_beveled_aabb(vec(-0.44, -0.28, -0.36), vec(0.44, 0.08, 0.36), 0.03, 1)
+    for rx in [-0.28f32, 0.0f32, 0.28f32] {
+        m.push_beveled_aabb(vec(rx - 0.04, -0.30, -0.38), vec(rx + 0.04, 0.08, 0.38), 0.01, 1)
+    }
+    // Hinged lid sprung open at +0.62 rad exposing inner foam cavity!
+    let lid_xf = bloodshot.Transform3D.at(vec(0.0, 0.08, -0.35)).pitch(-0.62)
+    m.push_beveled_box(vec(0.86, 0.12, 0.70), 0.025, 1, lid_xf.compose(bloodshot.Transform3D.at(vec(0.0, 0.06, 0.35))))
+    m
+}
+
+/// Heavy dark-cobalt Ballast Gravity-Anchor Block with recessed chamfer ribs & twin steel lifting rings!
+priv fn build_ballast_block_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.54, -0.44, -0.54), vec(0.54, 0.44, 0.54), 0.08, 2)
+    m.push_beveled_aabb(vec(-0.58, -0.14, -0.58), vec(0.58, 0.14, 0.58), 0.025, 1)
+    let shackle = bloodshot.Mesh3D.ring(0.06, 0.11, 0.04, 0.008, 14)
+    m.push_mesh(shackle, bloodshot.Transform3D.at(vec(-0.34, 0.48, 0.0)).pitch(std.f32.PI * 0.5))
+    m.push_mesh(shackle, bloodshot.Transform3D.at(vec( 0.34, 0.48, 0.0)).pitch(std.f32.PI * 0.5))
+    m
+}
+
+/// Armored Tactical Turret Pod Module with twin optical barrel shrouds & side cooling fins!
+priv fn build_turret_pod_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.42, -0.40, -0.42), vec(0.42, 0.40, 0.42), 0.06, 2)
+    m.push_beveled_aabb(vec(-0.47, -0.26, -0.32), vec(0.47, 0.26, 0.32), 0.02, 1)
+    m.push_tube(vec(-0.14, 0.12, 0.38), vec(-0.14, 0.12, 0.66), bloodshot.TubeOptions { r0: 0.075, r1: 0.055, segments: 12, cap: true })
+    m.push_tube(vec( 0.14, 0.12, 0.38), vec( 0.14, 0.12, 0.66), bloodshot.TubeOptions { r0: 0.075, r1: 0.055, segments: 12, cap: true })
+    m
+}
+
+/// Tiny glowing diagnostic LCD status panel mounted on select freight crates (`Alloy`/`TurretPod`).
+priv fn build_crate_led_strip() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.18, 0.14, 0.47), vec(0.18, 0.26, 0.51), 0.008, 1)
+    m
+}
+
+/// Small tumbling Sci-Fi Gadgets spilling out of the popped contraband case during crash impact!
+priv fn build_gadget_datapad_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.16, -0.02, -0.22), vec(0.16, 0.02, 0.22), 0.008, 1)
+    m
+}
+
+priv fn build_gadget_cell_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(vec(0.0, -0.18, 0.0), vec(0.0, 0.18, 0.0), bloodshot.TubeOptions { r0: 0.075, r1: 0.075, segments: 14, cap: true })
+    m
+}
+
+priv fn build_gadget_scanner_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.12, -0.09, -0.14), vec(0.12, 0.09, 0.14), 0.02, 1)
+    m.push_tube(vec(0.0, 0.0, 0.12), vec(0.0, 0.0, 0.22), bloodshot.TubeOptions { r0: 0.055, r1: 0.045, segments: 12, cap: true })
     m
 }
 
@@ -243,6 +387,28 @@ priv fn bake_crash_cargo_track() -> (bloodshot.RigidTrack, Vec<CrateStyle>) {
         })
     }
 
+    // Add 6 small glowing sci-fi gadgets bursting out of the popped contraband case!
+    let gadget_starts = [
+        vec(1.9, 1.10, -1.3), vec(2.1, 1.25, -1.5), vec(1.7, 0.95, -1.1),
+        vec(2.3, 1.15, -1.2), vec(1.5, 1.05, -1.4), vec(2.0, 1.35, -1.0),
+    ]
+    for gi in 0u64..6u64 {
+        let _ = w.push_body(bloodshot.BodySpec {
+            position: gadget_starts[gi]
+            mass: 2.2
+            linear_damping: 0.03
+            angular_damping: 0.04
+            colliders: [
+                bloodshot.RigidCollider {
+                    shape: .Obb { half: vec(0.16, 0.10, 0.18) }
+                    surface: .Steel
+                    friction_scale: 0.72
+                    restitution_scale: 1.45
+                }
+            ]
+        })
+    }
+
     // Settle neatly for 0.12 s, then slam the deck with hard re-entry touchdown G-load!
     w.step(0.12)
     for bi in 0u32..CRATE_BODY_COUNT {
@@ -254,6 +420,14 @@ priv fn bake_crash_cargo_track() -> (bloodshot.RigidTrack, Vec<CrateStyle>) {
         let imp = vec((-4.8 - 1.4 * phase) * m, (2.6 + 0.9 * (bi % 3u32).to_f32()) * m, (1.8 - 1.1 * phase) * m)
         let hit_pt = p.add(vec(0.18, -0.22, 0.12))
         w.apply_impulse(bi, imp, hit_pt)
+    }
+    // Launch the 6 spilled sci-fi gadgets spinning dramatically forward & leftward across the foreground!
+    for gi in 0u32..GADGET_BODY_COUNT {
+        let bi = CRATE_BODY_COUNT + gi
+        let p = w.pose(bi).position
+        let gf = gi.to_f32()
+        let imp = vec((-5.2 - 1.1 * gf) * 2.2, (3.4 + 0.85 * (gi % 3u32).to_f32()) * 2.2, (4.2 + 0.7 * gf) * 2.2)
+        w.apply_impulse(bi, imp, p.add(vec(0.08, -0.06, 0.05)))
     }
 
     let track = w.bake(3.2, 60u32)
@@ -270,11 +444,18 @@ priv fn register_sim_assets(mut g: bloodshot.Geometry3D) -> SimAssets {
         cargo_bay_room: g.add(build_cargo_bay_room())
         cargo_terminal_frame: g.add(build_cargo_terminal_frame())
         cargo_terminal_screen: g.add(build_cargo_terminal_screen())
-        alloy_crate_mesh: g.add(build_crate_mesh(0.52, 0.44, 0.52, 0.045))
-        plasma_barrel_mesh: g.add(build_barrel_mesh(0.36, 0.52))
-        loot_case_mesh: g.add(build_crate_mesh(0.42, 0.30, 0.42, 0.035))
-        ballast_block_mesh: g.add(build_crate_mesh(0.56, 0.46, 0.56, 0.055))
-        turret_pod_mesh: g.add(build_crate_mesh(0.44, 0.44, 0.44, 0.05))
+        cargo_terminal_buttons: g.add(build_cargo_terminal_buttons())
+        cargo_ceiling_lamp: g.add(build_cargo_ceiling_lamp())
+        cargo_lamp_bulb: g.add(build_cargo_lamp_bulb())
+        alloy_crate_mesh: g.add(build_alloy_crate_mesh())
+        plasma_barrel_mesh: g.add(build_plasma_barrel_mesh())
+        loot_case_mesh: g.add(build_loot_case_mesh())
+        ballast_block_mesh: g.add(build_ballast_block_mesh())
+        turret_pod_mesh: g.add(build_turret_pod_mesh())
+        crate_led_strip: g.add(build_crate_led_strip())
+        gadget_datapad_mesh: g.add(build_gadget_datapad_mesh())
+        gadget_cell_mesh: g.add(build_gadget_cell_mesh())
+        gadget_scanner_mesh: g.add(build_gadget_scanner_mesh())
         crate_styles
         cargo_track
         strut_track
@@ -507,8 +688,9 @@ priv fn crash_cargo_camera(t_film: f32) -> bloodshot.Camera3D {
     bloodshot.Camera3D.photograph(eye, aim, dist, 0.024, 0.026, 5.6).moved(hit)
 }
 
-/// Emits the enclosed PBR-textured cargo bay + Cyberpunk diagnostic terminal screen casting
-/// matching cyan bounce light onto all 12 rigid-body crates with enhanced shutter motion blur!
+/// Emits the Used-Look PBR+POM Cargo Bay + extruded 3D Cyberpunk Diagnostic Terminal +
+/// failing/flickering/sparking overhead ceiling lamp (dies at `44.32 s` leaving ONLY the console,
+/// crate mini-displays & spilled glowing sci-fi gadgets to light the dark wreckage!) + 18 rigid bodies!
 priv fn emit_crash_cargo_bay(
     mut s: bloodshot.Scene3D,
     sim: SimAssets,
@@ -518,96 +700,226 @@ priv fn emit_crash_cargo_bay(
 ) {
     let base_xf = bloodshot.Transform3D.at(CARGO_BAY_ORIGIN)
     let room_mat = bloodshot.Material3D {
-        albedo: vec(0.68, 0.74, 0.80), metallic: 0.50, roughness: 0.84, specular_aa: 0.88
+        albedo: vec(0.66, 0.72, 0.78), metallic: 0.50, roughness: 0.84, specular_aa: 0.88
         albedo_map: station.dock_albedo, roughness_map: station.dock_rough
-        normal_map: station.dock_normal, normal_strength: 0.85
-        ao_map: station.dock_ao, ao_strength: 0.85, uv_scale: 0.48
+        normal_map: station.dock_normal, normal_strength: 0.95
+        ao_map: station.dock_ao, ao_strength: 0.94
+        height_map: station.dock_height, height_scale: 0.025, uv_scale: 0.48
     }
     let bezel_mat = bloodshot.Material3D {
         albedo: vec(0.14, 0.16, 0.20), metallic: 0.82, roughness: 0.42, specular_aa: 0.82
-        normal_map: station.dock_normal, normal_strength: 0.35
+        normal_map: station.dock_normal, normal_strength: 0.45
+        height_map: station.dock_height, height_scale: 0.012
     }
     let screen_mat = bloodshot.Material3D {
-        albedo: vec(0.06, 0.10, 0.14), metallic: 0.10, roughness: 0.24, specular_aa: 0.80
+        albedo: vec(0.06, 0.10, 0.14), metallic: 0.10, roughness: 0.22, specular_aa: 0.80
         albedo_map: station.terminal_emissive
         roughness_map: station.terminal_rough
-        normal_map: station.terminal_normal, normal_strength: 0.65
-        ao_map: station.terminal_ao, ao_strength: 0.60
+        normal_map: station.terminal_normal, normal_strength: 0.72
+        ao_map: station.terminal_ao, ao_strength: 0.65
         emissive_map: station.terminal_emissive
-        emission: if station.has_terminal_pbr { vec(4.6, 5.2, 5.8) } else { vec(0.4, 3.6, 4.8) }
+        emission: if station.has_terminal_pbr { vec(5.2, 5.8, 6.4) } else { vec(0.4, 3.8, 5.2) }
+    }
+    let btn_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(5.5, 2.2, 0.6)
     }
     s.instance(sim.cargo_bay_room, base_xf, room_mat)
-    s.instance(sim.cargo_terminal_frame, base_xf, bezel_mat)
+    s.instance(sim.cargo_terminal_frame, base_xf, bezel_mat.clone())
     s.instance(sim.cargo_terminal_screen, base_xf, screen_mat)
+    s.instance(sim.cargo_terminal_buttons, base_xf, btn_mat)
 
-    // Targeted 2-light cinema setup: Cyberpunk terminal cyan bounce light + soft warm overhead bay key!
+    // ── Failing Overhead Industrial Ceiling Lamp (`43.40..46.40 s`) ───────────────────────
+    //   - `43.40..43.85 s`: swings violently & flickers under voltage sag
+    //   - `43.85..44.32 s`: SHORTS OUT with violent cyan-white electrical sparks lighting the bay!
+    //   - `44.32..46.40 s`: DEAD! Only the Cyberpunk Terminal + crate LEDs + spilled gadgets light the bay!
+    let crash_dt = t_film - 43.40
+    let lamp_pivot = CARGO_BAY_ORIGIN.add(vec(-1.25, 4.18, 0.55))
+    let swing0 = 0.42 * std.f32.exp(-crash_dt * 0.65) * std.f32.sin(crash_dt * 7.2)
+    let swing1 = 0.42 * std.f32.exp(-(crash_dt + shutter_s) * 0.65) * std.f32.sin((crash_dt + shutter_s) * 7.2)
+    let lx0 = bloodshot.Transform3D.at(lamp_pivot).rotated_about(vec(0.0, 0.0, 1.0), swing0)
+    let lx1 = bloodshot.Transform3D.at(lamp_pivot).rotated_about(vec(0.0, 0.0, 1.0), swing1)
+    emit_ship_part(mut s, sim.cargo_ceiling_lamp, lx0, lx1, bezel_mat, "Cargo_CeilingLamp_Fixture")
+
     let panel = station.light_panel
+    let lamp_pos = lx0.point(vec(0.0, -0.66, 0.0))
+    let is_flicker = crash_dt < 0.45
+    let is_sparking = crash_dt >= 0.45 && crash_dt < 0.92
+    let bulb_gain = if is_flicker {
+        let f = std.f32.sin(crash_dt * 48.0) * std.f32.cos(crash_dt * 19.0)
+        if f > -0.15 { 0.85 } else { 0.08 }
+    } else if is_sparking {
+        let arc = 0.5 + 0.5 * std.f32.sin(crash_dt * 82.0)
+        if arc > 0.35 { 1.65 * arc } else { 0.04 }
+    } else {
+        0.0
+    }
+    if bulb_gain > 0.02 {
+        let b_col = if is_sparking {
+            vec(14.0 * bulb_gain, 20.0 * bulb_gain, 28.0 * bulb_gain)
+        } else {
+            vec(16.0 * bulb_gain, 11.5 * bulb_gain, 6.2 * bulb_gain)
+        }
+        let bulb_mat = bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: b_col }
+        emit_ship_part(mut s, sim.cargo_lamp_bulb, lx0, lx1, bulb_mat, "Cargo_CeilingLamp_Bulb")
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: lamp_pos
+            intensity: if is_sparking {
+                vec(32.0 * bulb_gain, 46.0 * bulb_gain, 64.0 * bulb_gain)
+            } else {
+                vec(36.0 * bulb_gain, 23.0 * bulb_gain, 11.0 * bulb_gain)
+            }
+            softening2: 0.50, radius: 0.72, scatter: 0.0
+        })
+    }
+    // Electric spark burst spraying downward from the shorting ceiling lamp!
+    if is_sparking {
+        let sp_age_base = crash_dt - 0.45
+        let arc_spark_mat = bloodshot.Material3D {
+            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+            emission: vec(26.0, 34.0, 48.0)
+        }
+        for si in 0u32..8u32 {
+            let age = sp_age_base - (si % 3u32).to_f32() * 0.07
+            if age <= 0.0 || age > 0.55 { continue }
+            let ang = si.to_f32() * 0.82 + 0.3
+            let spd = 2.6 + (si % 4u32).to_f32() * 0.85
+            let p0 = vec(
+                lamp_pos.x + std.f32.cos(ang) * spd * age,
+                std.num.max<f32>(0.08, lamp_pos.y - 0.8 * age - 6.5 * age * age),
+                lamp_pos.z + std.f32.sin(ang) * spd * age,
+            )
+            let age1 = age + shutter_s * 1.4
+            let p1 = vec(
+                lamp_pos.x + std.f32.cos(ang) * spd * age1,
+                std.num.max<f32>(0.08, lamp_pos.y - 0.8 * age1 - 6.5 * age1 * age1),
+                lamp_pos.z + std.f32.sin(ang) * spd * age1,
+            )
+            emit_ship_part(
+                mut s, sim.ember_spark_mesh,
+                bloodshot.Transform3D.at(p0).yaw(ang).scaled(0.55, 0.55, 0.85),
+                bloodshot.Transform3D.at(p1).yaw(ang).scaled(0.55, 0.55, 0.85),
+                arc_spark_mat.clone(),
+                "Cargo_LampArcSpark_${si}",
+            )
+        }
+    }
+
+    // Motivated Cyberpunk Terminal cyan-teal screen bounce light (becomes the dramatic hero
+    // light source once the overhead lamp burns out at `44.32 s`!)
+    let term_boost = if !is_flicker && !is_sparking { 1.45 } else { 1.0 }
     s.point_light(panel, bloodshot.PointLight3D {
-        position: CARGO_BAY_ORIGIN.add(vec(1.55, 1.92, -2.55))
-        intensity: vec(4.5, 28.0, 38.0)
-        softening2: 0.45, radius: 0.68, scatter: 0.0
-    })
-    s.point_light(panel, bloodshot.PointLight3D {
-        position: CARGO_BAY_ORIGIN.add(vec(-1.4, 3.65, 0.85))
-        intensity: vec(38.0, 23.0, 11.0)
-        softening2: 0.55, radius: 0.80, scatter: 0.0
+        position: CARGO_BAY_ORIGIN.add(vec(1.62, 1.84, -2.52))
+        intensity: vec(6.0 * term_boost, 34.0 * term_boost, 46.0 * term_boost)
+        softening2: 0.45, radius: 0.72, scatter: 0.0
     })
 
-    // Boost shutter span by 1.65x so fast-tumbling impact crates read with crisp cinema motion blur!
+    // 1.65x enhanced motion blur across all 12 multi-part crates + 6 spilled sci-fi gadgets (GPU POM enabled!)
     let sim_t0 = std.num.max<f32>(0.0, t_film - 43.40) + sim.cargo_track.start_t
     let sim_t1 = sim_t0 + shutter_s * 1.65
+    let led_cyan = bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: vec(0.6, 7.5, 11.5) }
+    let led_amber = bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: vec(11.0, 4.8, 0.6) }
+
     for bi in 0u32..CRATE_BODY_COUNT {
         let sh = sim.cargo_track.sample_shutter(bi, sim_t0, sim_t1)
         let xf0 = sh.open.rotation.to_transform(CARGO_BAY_ORIGIN.add(sh.open.position))
         let xf1 = sh.close.rotation.to_transform(CARGO_BAY_ORIGIN.add(sh.close.position))
         let st = sim.crate_styles[bi.to_u64()]
-        let (mesh, mat) = match st {
+        let (mesh, mat, has_led, is_amber_led) = match st {
             .Alloy => (
                 sim.alloy_crate_mesh,
                 bloodshot.Material3D {
-                    albedo: vec(0.92, 0.96, 1.0), metallic: 0.62, roughness: 0.68, specular_aa: 0.85
+                    albedo: vec(0.90, 0.94, 0.98), metallic: 0.62, roughness: 0.70, specular_aa: 0.85
                     albedo_map: station.crate_albedo, roughness_map: station.crate_rough
-                    normal_map: station.crate_normal, normal_strength: 0.90
-                    ao_map: station.crate_ao, ao_strength: 0.85, uv_scale: 0.95
-                }
+                    normal_map: station.crate_normal, normal_strength: 0.95
+                    ao_map: station.crate_ao, ao_strength: 0.90
+                    height_map: station.crate_height, height_scale: 0.022, uv_scale: 0.95
+                },
+                (bi % 2u32) == 0u32,
+                false,
             )
             .PlasmaBarrel => (
                 sim.plasma_barrel_mesh,
                 bloodshot.Material3D {
-                    albedo: vec(1.0, 0.58, 0.16), metallic: 0.48, roughness: 0.52, specular_aa: 0.82
+                    albedo: vec(1.0, 0.56, 0.16), metallic: 0.50, roughness: 0.54, specular_aa: 0.82
                     albedo_map: station.crate_albedo, roughness_map: station.crate_rough
-                    normal_map: station.crate_normal, normal_strength: 0.72
-                    ao_map: station.crate_ao, ao_strength: 0.80, uv_scale: 0.85
-                }
+                    normal_map: station.crate_normal, normal_strength: 0.78
+                    ao_map: station.crate_ao, ao_strength: 0.85
+                    height_map: station.crate_height, height_scale: 0.018, uv_scale: 0.85
+                },
+                false,
+                true,
             )
             .SmuggleLoot => (
                 sim.loot_case_mesh,
                 bloodshot.Material3D {
-                    albedo: vec(0.74, 0.44, 0.96), metallic: 0.58, roughness: 0.48, specular_aa: 0.82
+                    albedo: vec(0.70, 0.40, 0.92), metallic: 0.58, roughness: 0.50, specular_aa: 0.82
                     albedo_map: station.crate_albedo, roughness_map: station.crate_rough
-                    normal_map: station.crate_normal, normal_strength: 0.80
-                    ao_map: station.crate_ao, ao_strength: 0.80, uv_scale: 1.05
-                }
+                    normal_map: station.crate_normal, normal_strength: 0.84
+                    ao_map: station.crate_ao, ao_strength: 0.85
+                    height_map: station.crate_height, height_scale: 0.018, uv_scale: 1.05
+                },
+                true,
+                true,
             )
             .BallastBlock => (
                 sim.ballast_block_mesh,
                 bloodshot.Material3D {
-                    albedo: vec(0.42, 0.54, 0.72), metallic: 0.76, roughness: 0.62, specular_aa: 0.85
+                    albedo: vec(0.40, 0.52, 0.70), metallic: 0.76, roughness: 0.64, specular_aa: 0.85
                     albedo_map: station.crate_albedo, roughness_map: station.crate_rough
-                    normal_map: station.crate_normal, normal_strength: 0.92
-                    ao_map: station.crate_ao, ao_strength: 0.85, uv_scale: 0.90
-                }
+                    normal_map: station.crate_normal, normal_strength: 0.95
+                    ao_map: station.crate_ao, ao_strength: 0.90
+                    height_map: station.crate_height, height_scale: 0.024, uv_scale: 0.90
+                },
+                false,
+                false,
             )
             .TurretPod => (
                 sim.turret_pod_mesh,
                 bloodshot.Material3D {
-                    albedo: vec(0.32, 0.86, 0.96), metallic: 0.68, roughness: 0.50, specular_aa: 0.82
+                    albedo: vec(0.30, 0.84, 0.94), metallic: 0.68, roughness: 0.52, specular_aa: 0.82
                     albedo_map: station.crate_albedo, roughness_map: station.crate_rough
-                    normal_map: station.crate_normal, normal_strength: 0.82
-                    ao_map: station.crate_ao, ao_strength: 0.80, uv_scale: 1.0
-                }
+                    normal_map: station.crate_normal, normal_strength: 0.88
+                    ao_map: station.crate_ao, ao_strength: 0.85
+                    height_map: station.crate_height, height_scale: 0.020, uv_scale: 1.0
+                },
+                true,
+                false,
             )
         }
         emit_ship_part(mut s, mesh, xf0, xf1, mat, "CrashCargo_Body_${bi}")
+        if has_led {
+            let lmat = if is_amber_led { led_amber.clone() } else { led_cyan.clone() }
+            emit_ship_part(mut s, sim.crate_led_strip, xf0, xf1, lmat, "CrashCargo_Display_${bi}")
+        }
+    }
+
+    // Emit the 6 spilled glowing sci-fi gadgets tumbling across the cargo deck (casting faint glow)!
+    let gadget_light_pos = CARGO_BAY_ORIGIN.add(vec(-1.4, 0.8, 0.8))
+    let got_gadget = false
+    for gi in 0u32..GADGET_BODY_COUNT {
+        let bi = CRATE_BODY_COUNT + gi
+        let sh = sim.cargo_track.sample_shutter(bi, sim_t0, sim_t1)
+        let gx0 = sh.open.rotation.to_transform(CARGO_BAY_ORIGIN.add(sh.open.position))
+        let gx1 = sh.close.rotation.to_transform(CARGO_BAY_ORIGIN.add(sh.close.position))
+        if !got_gadget {
+            gadget_light_pos = CARGO_BAY_ORIGIN.add(sh.open.position)
+            got_gadget = true
+        }
+        let (g_mesh, g_mat) = if (gi % 3u32) == 0u32 {
+            (sim.gadget_datapad_mesh, bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: vec(1.2, 11.5, 16.5) })
+        } else if (gi % 3u32) == 1u32 {
+            (sim.gadget_cell_mesh, bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: vec(15.0, 6.2, 0.9) })
+        } else {
+            (sim.gadget_scanner_mesh, bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: vec(2.4, 14.0, 8.2) })
+        }
+        emit_ship_part(mut s, g_mesh, gx0, gx1, g_mat, "CrashCargo_Gadget_${gi}")
+    }
+    if got_gadget {
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: gadget_light_pos
+            intensity: vec(4.5, 9.5, 11.0)
+            softening2: 0.35, radius: 0.42, scatter: 0.0
+        })
     }
 }

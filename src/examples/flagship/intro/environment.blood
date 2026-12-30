@@ -14,10 +14,12 @@ priv struct StationAssets {
     priv dock_rough: bloodshot.Map3D
     priv dock_normal: bloodshot.Map3D
     priv dock_ao: bloodshot.Map3D
+    priv dock_height: bloodshot.Map3D
     priv crate_albedo: bloodshot.Map3D
     priv crate_rough: bloodshot.Map3D
     priv crate_normal: bloodshot.Map3D
     priv crate_ao: bloodshot.Map3D
+    priv crate_height: bloodshot.Map3D
     priv terminal_emissive: bloodshot.Map3D
     priv terminal_normal: bloodshot.Map3D
     priv terminal_rough: bloodshot.Map3D
@@ -26,6 +28,8 @@ priv struct StationAssets {
     priv deck_albedo: bloodshot.Map3D
     priv deck_rough: bloodshot.Map3D
     priv deck_normal: bloodshot.Map3D
+    priv deck_ao: bloodshot.Map3D
+    priv deck_height: bloodshot.Map3D
     priv station_windows: bloodshot.Map3D
     priv planet_albedo: bloodshot.Map3D
     priv planet_rough: bloodshot.Map3D
@@ -639,16 +643,25 @@ priv fn build_station_assets(mut g: bloodshot.Geometry3D) -> StationAssets needs
     let (planet_albedo, planet_rough, planet_normal) = bake_planet_maps(mut g)?
     let starfield_hdr = bake_starfield_hdr(mut g)?
 
-    // Optional local ComfyUI PBR pack in gitignored `target/pbr_pack/` (hermetic procedural fallback!).
+    // Optional local ComfyUI PBR + POM Height packs in gitignored `target/pbr_pack/`!
     let dock_albedo = load_opt_srgb_map(mut g, "target/pbr_pack/dock_albedo.png", hull_albedo)?
     let dock_rough = load_opt_gray_map(mut g, "target/pbr_pack/dock_roughness.png", hull_rough)?
     let dock_normal = load_opt_normal_map(mut g, "target/pbr_pack/dock_normal.png", hull_normal)?
     let dock_ao = load_opt_gray_map(mut g, "target/pbr_pack/dock_ao.png", hull_ao)?
+    let dock_height = load_opt_gray_map(mut g, "target/pbr_pack/dock_height.png", hull_height)?
 
     let crate_albedo = load_opt_srgb_map(mut g, "target/pbr_pack/crate_albedo.png", hull_albedo)?
     let crate_rough = load_opt_gray_map(mut g, "target/pbr_pack/crate_roughness.png", hull_rough)?
     let crate_normal = load_opt_normal_map(mut g, "target/pbr_pack/crate_normal.png", hull_normal)?
     let crate_ao = load_opt_gray_map(mut g, "target/pbr_pack/crate_ao.png", hull_ao)?
+    let crate_height = load_opt_gray_map(mut g, "target/pbr_pack/crate_height.png", hull_height)?
+
+    // Used-look oil-stained, scuffed hangar deck floor PBR + POM height override!
+    let deck_albedo_u = load_opt_srgb_map(mut g, "target/pbr_pack/deck_dirty_albedo.png", deck_albedo)?
+    let deck_rough_u = load_opt_gray_map(mut g, "target/pbr_pack/deck_dirty_roughness.png", deck_rough)?
+    let deck_normal_u = load_opt_normal_map(mut g, "target/pbr_pack/deck_dirty_normal.png", deck_normal)?
+    let deck_ao = load_opt_gray_map(mut g, "target/pbr_pack/deck_dirty_ao.png", hull_ao)?
+    let deck_height = load_opt_gray_map(mut g, "target/pbr_pack/deck_dirty_height.png", hull_height)?
 
     let has_terminal_pbr = std.sys.Fs.exists("target/pbr_pack/terminal_emissive.png") ?? false
     let terminal_emissive = load_opt_srgb_map(mut g, "target/pbr_pack/terminal_emissive.png", station_windows)?
@@ -658,10 +671,10 @@ priv fn build_station_assets(mut g: bloodshot.Geometry3D) -> StationAssets needs
 
     StationAssets {
         hull_albedo, hull_rough, hull_normal, hull_ao, hull_height
-        dock_albedo, dock_rough, dock_normal, dock_ao
-        crate_albedo, crate_rough, crate_normal, crate_ao
+        dock_albedo, dock_rough, dock_normal, dock_ao, dock_height
+        crate_albedo, crate_rough, crate_normal, crate_ao, crate_height
         terminal_emissive, terminal_normal, terminal_rough, terminal_ao, has_terminal_pbr
-        deck_albedo, deck_rough, deck_normal
+        deck_albedo: deck_albedo_u, deck_rough: deck_rough_u, deck_normal: deck_normal_u, deck_ao, deck_height
         station_windows, planet_albedo, planet_rough, planet_normal, starfield_hdr
         hangar_deck: g.add(build_hangar_deck())
         hangar_structure: g.add(build_hangar_structure())
@@ -704,23 +717,30 @@ priv fn emit_environment(mut s: bloodshot.Scene3D, assets: StationAssets, t_film
     // Shot 5 (Cockpit Intercut: FTL Jump Initiation) happens in open space outside the station.
     if shot == 5u8 { return }
 
-    // Calibrated anti-boiling hangar deck + full-bleed ComfyUI space-dock PBR walls & doors!
+    // Used-look oil-stained hangar deck + full-bleed ComfyUI Space-Dock PBR + GPU Parallax Occlusion Mapping (POM)!
+    // (Kept 100% wgpu-GPU compatible without `Material3D.weather` MatExt CPU fallback!)
     let deck_mat = bloodshot.Material3D {
-        albedo: vec(1.0, 1.0, 1.0), metallic: 0.34, roughness: 0.92
+        albedo: vec(0.84, 0.86, 0.88), metallic: 0.36, roughness: 0.90
         specular_aa: 0.88
         albedo_map: assets.deck_albedo, roughness_map: assets.deck_rough
-        normal_map: assets.deck_normal, normal_strength: 0.44, uv_scale: 1.0
+        normal_map: assets.deck_normal, normal_strength: 0.85
+        ao_map: assets.deck_ao, ao_strength: 0.90
+        height_map: assets.deck_height, height_scale: 0.024, uv_scale: 0.72
     }
     let wall_mat = bloodshot.Material3D {
-        albedo: vec(0.68, 0.72, 0.78), metallic: 0.48, roughness: 0.86
+        albedo: vec(0.66, 0.70, 0.76), metallic: 0.48, roughness: 0.86
         specular_aa: 0.85
         albedo_map: assets.dock_albedo, roughness_map: assets.dock_rough
-        normal_map: assets.dock_normal, normal_strength: 0.78
-        ao_map: assets.dock_ao, ao_strength: 0.85, uv_scale: 0.36
+        normal_map: assets.dock_normal, normal_strength: 0.92
+        ao_map: assets.dock_ao, ao_strength: 0.92
+        height_map: assets.dock_height, height_scale: 0.026, uv_scale: 0.36
     }
     let truss_mat = bloodshot.Material3D {
-        albedo: vec(0.10, 0.11, 0.14), metallic: 0.70, roughness: 0.52
-        specular_aa: 0.80
+        albedo: vec(0.16, 0.18, 0.21), metallic: 0.72, roughness: 0.62
+        specular_aa: 0.84
+        roughness_map: assets.dock_rough, normal_map: assets.dock_normal, normal_strength: 0.80
+        ao_map: assets.dock_ao, ao_strength: 0.88
+        height_map: assets.dock_height, height_scale: 0.016, uv_scale: 0.65
     }
     // Restrained purposeful emissive strips (zero magenta strobe clutter, minimal path-tracer fireflies!).
     let pad_amber_mat = bloodshot.Material3D {
@@ -750,11 +770,12 @@ priv fn emit_environment(mut s: bloodshot.Scene3D, assets: StationAssets, t_film
         let slide0 = d_open * 14.35
         let slide1 = d_close * 14.35
         let door_mat = bloodshot.Material3D {
-            albedo: vec(0.58, 0.62, 0.68), metallic: 0.66, roughness: 0.66
+            albedo: vec(0.56, 0.60, 0.66), metallic: 0.64, roughness: 0.68
             specular_aa: 0.85
             albedo_map: assets.dock_albedo, roughness_map: assets.dock_rough
-            normal_map: assets.dock_normal, normal_strength: 0.75
-            ao_map: assets.dock_ao, ao_strength: 0.80, uv_scale: 0.25
+            normal_map: assets.dock_normal, normal_strength: 0.88
+            ao_map: assets.dock_ao, ao_strength: 0.90
+            height_map: assets.dock_height, height_scale: 0.024, uv_scale: 0.25
         }
         let warn_pulse = 0.55 + 0.45 * std.f32.sin(t_film * 8.0)
         let warn_mat = bloodshot.Material3D {
@@ -774,15 +795,23 @@ priv fn emit_environment(mut s: bloodshot.Scene3D, assets: StationAssets, t_film
     }
 
     if shot == 1u8 || shot >= 3u8 {
+        // Full weathered ComfyUI Space-Dock PBR + GPU Parallax Occlusion Mapping (POM) on the
+        // colossal Kestrel Station exterior armor & heavy dark steel structural ribs/tanks!
         let ext_hull_mat = bloodshot.Material3D {
-            albedo: vec(0.32, 0.35, 0.40), metallic: 0.54, roughness: 0.76
-            specular_aa: 0.75
-            albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
-            normal_map: assets.hull_normal, normal_strength: 0.60, uv_scale: 0.08
+            albedo: vec(0.56, 0.60, 0.66), metallic: 0.52, roughness: 0.82
+            specular_aa: 0.82
+            albedo_map: assets.dock_albedo, roughness_map: assets.dock_rough
+            normal_map: assets.dock_normal, normal_strength: 1.08
+            ao_map: assets.dock_ao, ao_strength: 0.94
+            height_map: assets.dock_height, height_scale: 0.022, uv_scale: 0.14
         }
         let ext_rib_mat = bloodshot.Material3D {
-            albedo: vec(0.14, 0.16, 0.20), metallic: 0.74, roughness: 0.50
-            specular_aa: 0.75
+            albedo: vec(0.28, 0.31, 0.36), metallic: 0.66, roughness: 0.76
+            specular_aa: 0.82
+            albedo_map: assets.deck_albedo, roughness_map: assets.deck_rough
+            normal_map: assets.deck_normal, normal_strength: 0.96
+            ao_map: assets.deck_ao, ao_strength: 0.92
+            height_map: assets.deck_height, height_scale: 0.020, uv_scale: 0.22
         }
         let ext_win_mat = bloodshot.Material3D {
             albedo: vec(0.025, 0.030, 0.038), metallic: 0.58, roughness: 0.44

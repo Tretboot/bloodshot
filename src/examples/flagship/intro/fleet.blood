@@ -22,7 +22,6 @@ priv struct FleetMeshes {
     priv vanguard_crimson: bloodshot.MeshId
     priv vanguard_ring: bloodshot.MeshId
     priv vanguard_engines: bloodshot.MeshId
-    priv bolt_mesh: bloodshot.MeshId
     priv spark_mesh: bloodshot.MeshId
     priv ftl_streaks: bloodshot.MeshId
 }
@@ -223,56 +222,60 @@ priv fn build_vanguard_engines() -> bloodshot.Mesh3D {
     m
 }
 
-/// Tapered incandescent inner plasma filament oriented along local +Z (wrapped at emit time
-/// in a soft volumetric `Mist3D` glowing aura + shutter motion blur for lush 90s sci-fi bloom!).
-priv fn build_laser_bolt() -> bloodshot.Mesh3D {
-    let m = bloodshot.Mesh3D {}
-    m.push_tube(vec(0.0, 0.0, -3.4), vec(0.0, 0.0, 3.4), bloodshot.TubeOptions {
-        r0: 0.042, r1: 0.068, segments: 8, cap: true
-    })
-    m
-}
-
-/// Emit one soft, high-bloom 90s sci-fi plasma laser bolt: a blazing white-hot inner filament
-/// with shutter motion blur wrapped in a feathered volumetric `Mist3D` crimson/cyan energy aura!
+/// Emit one translucent volumetric Star-Wars Blaster / Phaser energy bolt (ZERO solid 100%-opaque
+/// cylinder!): pairs a soft translucent incandescent inner plasma core (`Mist3D`) with a wide
+/// feathered colored energy aura (`Mist3D` + shutter motion travel) AND a live traveling
+/// `PointLight3D` that casts real red/cyan ambient light onto nearby hulls, letters & station walls!
 priv fn emit_plasma_bolt(
     mut s: bloodshot.Scene3D,
-    fm: FleetMeshes,
     assets: StationAssets,
     p0: bloodshot.V3,
     p1: bloodshot.V3,
     dir: bloodshot.V3,
     is_cyan: bool,
     seed: u64,
-    name: str,
 ) {
-    let yaw_b = std.f32.atan2(dir.x, dir.z)
-    let pitch_b = -std.f32.asin(std.f32.clamp(dir.y, -0.99, 0.99))
-    let b0 = bloodshot.Transform3D.at(p0).yaw(yaw_b).pitch(pitch_b)
-    let b1 = bloodshot.Transform3D.at(p1).yaw(yaw_b).pitch(pitch_b)
-    let core_mat = if is_cyan {
-        bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: vec(26.0, 68.0, 82.0) }
-    } else {
-        bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: vec(78.0, 22.0, 30.0) }
-    }
-    emit_ship_part(mut s, fm.bolt_mesh, b0, b1, core_mat, name)
-
-    // Soft feathered volumetric plasma glow sheath around the bolt!
     let up_ref = if std.f32.abs(dir.y) > 0.92 { vec(1.0, 0.0, 0.0) } else { vec(0.0, 1.0, 0.0) }
     let right = up_ref.cross(dir).unit()
     let up = dir.cross(right).unit()
+    let travel = p1.sub(p0)
+
+    // 1. Translucent white-hot inner blaster/phaser plasma core (never 100% opaque!)
+    let core_xf = bloodshot.Transform3D {
+        origin: p0
+        x: right.mul(0.20)
+        y: up.mul(0.20)
+        z: dir.mul(3.4)
+    }
+    let core_src = if is_cyan { vec(28.0, 62.0, 78.0) } else { vec(72.0, 26.0, 32.0) }
+    s.mist(assets.light_panel, core_xf, bloodshot.Mist3D {
+        extinction: vec(0.004, 0.004, 0.004)
+        source: core_src
+        travel
+        roll: 0.0, folds: 0.14, seed
+    })
+
+    // 2. Wide feathered translucent crimson/cyan blaster glow aura!
     let aura_xf = bloodshot.Transform3D {
         origin: p0
-        x: right.mul(0.58)
-        y: up.mul(0.58)
-        z: dir.mul(4.5)
+        x: right.mul(0.84)
+        y: up.mul(0.84)
+        z: dir.mul(5.2)
     }
-    let halo_src = if is_cyan { vec(1.8, 22.0, 34.0) } else { vec(32.0, 2.2, 4.8) }
+    let halo_src = if is_cyan { vec(1.4, 18.0, 32.0) } else { vec(28.0, 1.6, 3.8) }
     s.mist(assets.light_panel, aura_xf, bloodshot.Mist3D {
-        extinction: vec(0.02, 0.02, 0.02)
+        extinction: vec(0.003, 0.003, 0.003)
         source: halo_src
-        travel: p1.sub(p0)
-        roll: 0.0, folds: 0.25, seed
+        travel
+        roll: 0.0, folds: 0.28, seed: seed + 17u64
+    })
+
+    // 3. Traveling dynamic ambient light bathing nearby ships, title debris & armor in blaster glow!
+    let light_rgb = if is_cyan { vec(18.0, 115.0, 175.0) } else { vec(165.0, 22.0, 34.0) }
+    s.point_light(assets.light_panel, bloodshot.PointLight3D {
+        position: p0.lerp(p1, 0.5)
+        intensity: light_rgb
+        softening2: 3.5, radius: 0.9, scatter: 0.0
     })
 }
 
@@ -318,15 +321,19 @@ priv fn register_fleet_meshes(mut g: bloodshot.Geometry3D) -> FleetMeshes {
         vanguard_crimson: g.add(build_vanguard_crimson())
         vanguard_ring: g.add(build_vanguard_ring())
         vanguard_engines: g.add(build_vanguard_engines())
-        bolt_mesh: g.add(build_laser_bolt())
         spark_mesh: g.add(build_spark_shard())
         ftl_streaks: g.add(build_ftl_streaks())
     }
 }
 
-/// Emit the Shot 1 Opening Armada (`6.000..16.000 s` = 10.0 s!): massive `CPC-Aegis` Twin-Boom
-/// Carrier and close-range `CPC-Vanguard` Annular-Ring Corvettes thunder dramatically past
-/// Kestrel Station while the camera builds into a rapid rush-zoom straight into the hangar bay!
+/// Emit the Shot 1 Opening Armada (`2.000..16.000 s`):
+///   - `2.00..4.85 s`: Fleet sits behind/outside the title camera's deep-space view so the 3D
+///     "FREEPORT VECTOR" logo shines cleanly against deep space + cosmic nebula!
+///   - `4.85..8.00 s`: After shooting the title apart, 3 `CPC-Vanguard` Annular-Ring Corvettes
+///     and the massive 82m `CPC-Aegis` Twin-Boom Carrier ROAR STRAIGHT THROUGH the tumbling 3D
+///     title debris along the diagonal assault corridor toward Kestrel Station!
+///   - `8.00..16.00 s`: The camera sweeps around behind their glowing ion thrusters, revealing
+///     Kestrel Station under heavy bombardment!
 priv fn emit_approach_fleet(
     mut s: bloodshot.Scene3D,
     fm: FleetMeshes,
@@ -334,7 +341,14 @@ priv fn emit_approach_fleet(
     t_film: f32,
     shutter_s: f32,
 ) {
-    let dt = (t_film - 6.00) * 0.28
+    // Assault vector straight out of the deep nebula THROUGH shattered Title Debris `(-70, 66, 174)`,
+    // screaming CLOSE PAST the panning camera (`(-96, 56, 126)`), straight toward Kestrel Station `(8, 22, 48)`!
+    let p_debris = TITLE_ORIGIN
+    let p_target = vec(8.0, 22.0, 48.0)
+    let dir = p_target.sub(p_debris).unit()
+    let yaw_f = std.f32.atan2(dir.x, dir.z)
+    let pitch_f = -std.f32.asin(std.f32.clamp(dir.y, -0.99, 0.99))
+
     let titan_mat = bloodshot.Material3D {
         albedo: vec(0.62, 0.68, 0.76), metallic: 0.56, roughness: 0.54
         clearcoat: 0.26, coat_roughness: 0.18, specular_aa: 0.74
@@ -373,24 +387,39 @@ priv fn emit_approach_fleet(
         emission: vec(18.0, 9.5, 2.4)
     }
 
-    // 1. Lead `CPC-Vanguard` Annular-Ring Patrol Corvette roaring close across foreground-left
-    //    toward the Orbital Station (`Z = 148 -> 62`, lifted slightly so its shadow never darkens
-    //    the glowing blast doors on the final rush-zoom!).
-    let v0_pos = vec(-24.0 + 17.5 * dt, 10.5 + 4.8 * dt, 142.0 - 30.0 * dt)
-    let v1_pos = vec(-24.0 + 17.5 * (dt + shutter_s), 10.5 + 4.8 * (dt + shutter_s), 142.0 - 30.0 * (dt + shutter_s))
-    let vf0 = bloodshot.Transform3D.at(v0_pos).yaw(2.60).pitch(0.06).rotated_about(vec(0.0, 0.0, 1.0), -0.32)
-    let vf1 = bloodshot.Transform3D.at(v1_pos).yaw(2.60).pitch(0.06).rotated_about(vec(0.0, 0.0, 1.0), -0.32)
+    // 1. Lead `CPC-Vanguard` Annular-Ring Patrol Corvette punching straight through the swirling
+    //    shattered title debris right AFTER the laser barrage (`t = 5.85 s`, `speed = 32 m/s`)!
+    let s1_0 = (t_film - 5.85) * 32.0
+    let s1_1 = (t_film + shutter_s - 5.85) * 32.0
+    let vf0 = bloodshot.Transform3D.at(p_debris.add(dir.mul(s1_0)).add(vec(0.0, 1.2, -2.0)))
+        .yaw(yaw_f).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), -0.32)
+    let vf1 = bloodshot.Transform3D.at(p_debris.add(dir.mul(s1_1)).add(vec(0.0, 1.2, -2.0)))
+        .yaw(yaw_f).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), -0.32)
     emit_ship_part(mut s, fm.vanguard_hull, vf0, vf1, titan_mat.clone(), "CPC_Approach_Vanguard_Hull")
     emit_ship_part(mut s, fm.vanguard_crimson, vf0, vf1, crimson_mat.clone(), "CPC_Approach_Vanguard_Crimson")
     emit_ship_part(mut s, fm.vanguard_ring, vf0, vf1, slate_mat.clone(), "CPC_Approach_Vanguard_Ring")
     emit_ship_part(mut s, fm.vanguard_engines, vf0, vf1, eng_mat.clone(), "CPC_Approach_Vanguard_Engines")
 
-    // 2. Massive `CPC-Aegis` Twin-Boom Interdictor Carrier sweeping dramatically overhead-right
-    //    bearing down on the Orbital Station (`X = 48 -> 16`, `Y = 30`, `Z = 112 -> 78`)!
-    let a0 = bloodshot.Transform3D.at(vec(48.0 - 11.0 * dt, 31.0 - 1.5 * dt, 112.0 - 12.0 * dt))
-        .yaw(2.74).pitch(0.10).rotated_about(vec(0.0, 0.0, 1.0), 0.14)
-    let a1 = bloodshot.Transform3D.at(vec(48.0 - 11.0 * (dt + shutter_s), 31.0 - 1.5 * (dt + shutter_s), 112.0 - 12.0 * (dt + shutter_s)))
-        .yaw(2.74).pitch(0.10).rotated_about(vec(0.0, 0.0, 1.0), 0.14)
+    // 2. Second flanking `CPC-Vanguard` carving low-port through the spinning "VECTOR" debris (`t = 6.20 s`)!
+    let s2_0 = (t_film - 6.20) * 30.0
+    let s2_1 = (t_film + shutter_s - 6.20) * 30.0
+    let w0 = bloodshot.Transform3D.at(p_debris.add(dir.mul(s2_0)).add(vec(-7.5, -6.5, 11.5)))
+        .yaw(yaw_f - 0.06).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), 0.28)
+    let w1 = bloodshot.Transform3D.at(p_debris.add(dir.mul(s2_1)).add(vec(-7.5, -6.5, 11.5)))
+        .yaw(yaw_f - 0.06).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), 0.28)
+    emit_ship_part(mut s, fm.vanguard_hull, w0, w1, titan_mat.clone(), "CPC_Approach_Wing_Hull")
+    emit_ship_part(mut s, fm.vanguard_crimson, w0, w1, crimson_mat.clone(), "CPC_Approach_Wing_Crimson")
+    emit_ship_part(mut s, fm.vanguard_ring, w0, w1, slate_mat.clone(), "CPC_Approach_Wing_Ring")
+    emit_ship_part(mut s, fm.vanguard_engines, w0, w1, eng_mat.clone(), "CPC_Approach_Wing_Engines")
+
+    // 3. Colossal 82m `CPC-Aegis` Twin-Boom Interdictor Carrier thundering straight through the
+    //    debris field at `t = 6.95 s` (`speed = 24 m/s`), leading the camera pan down to Kestrel Station!
+    let sa_0 = (t_film - 6.95) * 24.0
+    let sa_1 = (t_film + shutter_s - 6.95) * 24.0
+    let a0 = bloodshot.Transform3D.at(p_debris.add(dir.mul(sa_0)).add(vec(14.0, 11.0, 16.0)))
+        .yaw(yaw_f + 0.04).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), 0.14)
+    let a1 = bloodshot.Transform3D.at(p_debris.add(dir.mul(sa_1)).add(vec(14.0, 11.0, 16.0)))
+        .yaw(yaw_f + 0.04).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), 0.14)
     emit_ship_part(mut s, fm.aegis_hull, a0, a1, titan_mat.clone(), "CPC_Approach_Aegis_Hull")
     emit_ship_part(mut s, fm.aegis_frame, a0, a1, slate_mat.clone(), "CPC_Approach_Aegis_Frame")
     emit_ship_part(mut s, fm.aegis_crimson, a0, a1, crimson_mat.clone(), "CPC_Approach_Aegis_Crimson")
@@ -398,34 +427,41 @@ priv fn emit_approach_fleet(
     emit_ship_part(mut s, fm.aegis_ring_glow, a0, a1, ring_glow_mat, "CPC_Approach_Aegis_Ring")
     emit_ship_part(mut s, fm.aegis_engines, a0, a1, eng_mat.clone(), "CPC_Approach_Aegis_Engines")
 
-    // 3. Second flanking `CPC-Vanguard` sweeping high starboard toward the station tower.
-    let w0 = bloodshot.Transform3D.at(vec(46.0 - 12.0 * dt, 42.0 - 4.0 * dt, 98.0 - 18.0 * dt)).yaw(-2.65).rotated_about(vec(0.0, 0.0, 1.0), 0.24)
-    let w1 = bloodshot.Transform3D.at(vec(46.0 - 12.0 * (dt + shutter_s), 42.0 - 4.0 * (dt + shutter_s), 98.0 - 18.0 * (dt + shutter_s))).yaw(-2.65).rotated_about(vec(0.0, 0.0, 1.0), 0.24)
-    emit_ship_part(mut s, fm.vanguard_hull, w0, w1, titan_mat, "CPC_Approach_Wing_Hull")
-    emit_ship_part(mut s, fm.vanguard_crimson, w0, w1, crimson_mat, "CPC_Approach_Wing_Crimson")
-    emit_ship_part(mut s, fm.vanguard_ring, w0, w1, slate_mat, "CPC_Approach_Wing_Ring")
-    emit_ship_part(mut s, fm.vanguard_engines, w0, w1, eng_mat, "CPC_Approach_Wing_Engines")
+    // 4. Third high-escort `CPC-Vanguard` sweeping upper-starboard (`t = 7.25 s`) into the station assault!
+    let s3_0 = (t_film - 7.25) * 26.0
+    let s3_1 = (t_film + shutter_s - 7.25) * 26.0
+    let u0 = bloodshot.Transform3D.at(p_debris.add(dir.mul(s3_0)).add(vec(-12.0, 12.5, -14.0)))
+        .yaw(yaw_f + 0.05).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), -0.22)
+    let u1 = bloodshot.Transform3D.at(p_debris.add(dir.mul(s3_1)).add(vec(-12.0, 12.5, -14.0)))
+        .yaw(yaw_f + 0.05).pitch(pitch_f).rotated_about(vec(0.0, 0.0, 1.0), -0.22)
+    emit_ship_part(mut s, fm.vanguard_hull, u0, u1, titan_mat, "CPC_Approach_Escort_Hull")
+    emit_ship_part(mut s, fm.vanguard_crimson, u0, u1, crimson_mat, "CPC_Approach_Escort_Crimson")
+    emit_ship_part(mut s, fm.vanguard_ring, u0, u1, slate_mat, "CPC_Approach_Escort_Ring")
+    emit_ship_part(mut s, fm.vanguard_engines, u0, u1, eng_mat, "CPC_Approach_Escort_Engines")
 
-    // Heavy CPC blockade opening volleys + exploding shield/hull flak bursts along the station upper towers!
-    for bi in 0u32..8u32 {
-        let phase = bloodshot.fract01(dt * (0.85 + 0.18 * (bi % 3u32).to_f32()) + hash_unit(bi, 41u32))
-        let p_start = vec(44.0 - 48.0 * hash_unit(bi, 42u32), 20.0 + 22.0 * hash_unit(bi, 43u32), 96.0)
-        let p_end = vec(-28.0 + 56.0 * hash_unit(bi, 44u32), 18.0 + 20.0 * hash_unit(bi, 45u32), 18.0)
-        let p0 = p_start.lerp(p_end, phase)
-        let p1 = p_start.lerp(p_end, phase + 0.11)
-        let dir = p_end.sub(p_start).unit()
-        emit_plasma_bolt(mut s, fm, assets, p0, p1, dir, (bi % 2u32) == 1u32, 401u64 + bi.to_u64(), "CPC_Approach_Bolt")
-    }
-    // Blazing volumetric impact burst on the upper-left station armor rib!
-    let ex_u = bloodshot.fract01(dt * 0.55 + 0.35)
-    let ex_r = 3.2 + 5.5 * ex_u
-    let ex_glow = (1.0 - ex_u) * (1.0 - ex_u)
-    if ex_glow > 0.06 {
-        s.mist(assets.light_panel, bloodshot.Transform3D.at(vec(-26.0, 24.0, 22.0)).scaled(ex_r, ex_r, ex_r), bloodshot.Mist3D {
-            extinction: vec(0.32 * ex_glow, 0.24 * ex_glow, 0.18 * ex_glow)
-            source: vec(14.0 * ex_glow, 5.2 * ex_glow, 1.1 * ex_glow)
-            roll: t_film * 3.8, folds: 0.90, seed: 911u64
-        })
+    // Heavy CPC blockade bombardment volleys + exploding station hull flak once the camera pans
+    // onto Kestrel Station (`t >= 6.80 s`)!
+    if t_film >= 6.80 {
+        let b_dt = (t_film - 6.80) * 0.45
+        for bi in 0u32..8u32 {
+            let phase = bloodshot.fract01(b_dt * (0.85 + 0.18 * (bi % 3u32).to_f32()) + hash_unit(bi, 41u32))
+            let p_start = vec(-28.0 + 42.0 * hash_unit(bi, 42u32), 26.0 + 24.0 * hash_unit(bi, 43u32), 92.0)
+            let p_end = vec(-28.0 + 56.0 * hash_unit(bi, 44u32), 18.0 + 20.0 * hash_unit(bi, 45u32), 18.0)
+            let p0 = p_start.lerp(p_end, phase)
+            let p1 = p_start.lerp(p_end, phase + 0.11)
+            let b_dir = p_end.sub(p_start).unit()
+            emit_plasma_bolt(mut s, assets, p0, p1, b_dir, (bi % 2u32) == 1u32, 401u64 + bi.to_u64())
+        }
+        let ex_u = bloodshot.fract01(b_dt * 0.55 + 0.35)
+        let ex_r = 3.2 + 5.5 * ex_u
+        let ex_glow = (1.0 - ex_u) * (1.0 - ex_u)
+        if ex_glow > 0.06 {
+            s.mist(assets.light_panel, bloodshot.Transform3D.at(vec(-26.0, 24.0, 22.0)).scaled(ex_r, ex_r, ex_r), bloodshot.Mist3D {
+                extinction: vec(0.32 * ex_glow, 0.24 * ex_glow, 0.18 * ex_glow)
+                source: vec(14.0 * ex_glow, 5.2 * ex_glow, 1.1 * ex_glow)
+                roll: t_film * 3.8, folds: 0.90, seed: 911u64
+            })
+        }
     }
 }
 
@@ -552,7 +588,7 @@ priv fn emit_attacking_fleet(
         let p0 = start_p.lerp(end_p, phase)
         let p1 = start_p.lerp(end_p, phase + 0.11)
         let dir = end_p.sub(start_p).unit()
-        emit_plasma_bolt(mut s, fm, assets, p0, p1, dir, is_cyan, 501u64 + bi.to_u64(), "CPC_Enforcement_Bolt")
+        emit_plasma_bolt(mut s, assets, p0, p1, dir, is_cyan, 501u64 + bi.to_u64())
     }
 
     // Jagged 90s-anime multi-lobe flak explosions bursting beside Regulus's weave corridor!

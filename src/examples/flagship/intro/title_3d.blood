@@ -1,0 +1,356 @@
+/// Physical 3D Extruded Metallic Title Logo ("FREEPORT VECTOR") floating heroically in pure
+/// deep space against a rich volumetric cosmic nebula (`2.00..4.85 s`, zero station behind it!),
+/// then SHOT APART by incoming CPC Armada plasma fire right at `TITLE_SHATTER_S = 4.85 s` so
+/// the colossal fleet can roar straight through the tumbling metallic letter debris before the
+/// camera sweeps around following the warships onto Kestrel Station!
+namespace bloodshot.intro
+
+priv const TITLE_SHATTER_S: f32 = 4.85
+priv const TITLE_ORIGIN: bloodshot.V3 = bloodshot.V3 { x: -70.0, y: 66.0, z: 174.0 }
+// Faces directly back toward starting camera `(-108, 62, 120)` (>102 deg away from Kestrel Station!)
+priv const TITLE_YAW: f32 = -2.521
+priv const TITLE_PIECE_COUNT: u32 = 16u32
+
+priv struct Title3DAssets {
+    priv piece_meshes: Vec<bloodshot.MeshId>
+    priv piece_kind: Vec<u8>
+    priv track: bloodshot.RigidTrack
+}
+
+/// Build one crisp chamfered 3D metallic block letter centered at local origin
+/// (`width ~ 3.1 m`, `height = 4.7 m`, `depth = 1.44 m`) or a sleek glowing cyan divider rail!
+/// `ch == 45 ('-')` builds the left/right aerospace accent divider bar between FREEPORT & VECTOR.
+priv fn build_block_letter(ch: u8) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let hw = 1.55f32
+    let hh = 2.35f32
+    let hd = 0.72f32
+    let t = 0.74f32
+
+    // '-' = 45: Sleek chamfered glowing cyan telemetry divider rail (split into 2 shatterable halves!)
+    if ch == 45u8 {
+        m.push_beveled_aabb(vec(-7.8, -0.22, -0.34), vec(7.8, 0.22, 0.34), 0.08, 1)
+        return m
+    }
+    // 'F' = 70
+    if ch == 70u8 {
+        m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(-hw + t, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, hh - t, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, -0.34, -hd), vec(hw * 0.68, 0.36, hd), 0.12, 1)
+        return m
+    }
+    // 'R' = 82 (clean angled leg via push_box_xform — zero blocky strut overlap!)
+    if ch == 82u8 {
+        m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(-hw + t, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, hh - t, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(hw - t, 0.0, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, -0.30, -hd), vec(hw, 0.42, hd), 0.12, 1)
+        m.push_box_xform(
+            vec(t, 2.64, hd * 2.0),
+            bloodshot.Transform3D.at(vec(0.62, -1.15, 0.0)).rotated_about(vec(0.0, 0.0, 1.0), 0.46),
+            0.5,
+        )
+        return m
+    }
+    // 'E' = 69
+    if ch == 69u8 {
+        m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(-hw + t, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, hh - t, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, -0.34, -hd), vec(hw * 0.66, 0.36, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(hw, -hh + t, hd), 0.12, 1)
+        return m
+    }
+    // 'P' = 80
+    if ch == 80u8 {
+        m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(-hw + t, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, hh - t, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(hw - t, -0.10, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, -0.34, -hd), vec(hw, 0.40, hd), 0.12, 1)
+        return m
+    }
+    // 'O' = 79
+    if ch == 79u8 {
+        m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(-hw + t, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(hw - t, -hh, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, hh - t, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(hw, -hh + t, hd), 0.12, 1)
+        return m
+    }
+    // 'T' = 84
+    if ch == 84u8 {
+        m.push_beveled_aabb(vec(-hw, hh - t, -hd), vec(hw, hh, hd), 0.12, 1)
+        m.push_beveled_aabb(vec(-t * 0.52, -hh, -hd), vec(t * 0.52, hh, hd), 0.12, 1)
+        return m
+    }
+    // 'V' = 86 (clean symmetric chevron arms meeting at beveled apex!)
+    if ch == 86u8 {
+        m.push_box_xform(
+            vec(t, 4.76, hd * 2.0),
+            bloodshot.Transform3D.at(vec(-0.70, 0.0, 0.0)).rotated_about(vec(0.0, 0.0, 1.0), 0.20),
+            0.5,
+        )
+        m.push_box_xform(
+            vec(t, 4.76, hd * 2.0),
+            bloodshot.Transform3D.at(vec( 0.70, 0.0, 0.0)).rotated_about(vec(0.0, 0.0, 1.0), -0.20),
+            0.5,
+        )
+        m.push_beveled_aabb(vec(-0.58, -hh, -hd), vec(0.58, -hh + 0.78, hd), 0.10, 1)
+        return m
+    }
+    // 'C' = 67
+    m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(-hw + t, hh, hd), 0.12, 1)
+    m.push_beveled_aabb(vec(-hw, hh - t, -hd), vec(hw, hh, hd), 0.12, 1)
+    m.push_beveled_aabb(vec(-hw, -hh, -hd), vec(hw, -hh + t, hd), 0.12, 1)
+    m
+}
+
+/// Pre-bakes a deterministic zero-G `RigidTrack` (`5.6 s @ 60 Hz`) for the 14 extruded metallic
+/// letters + 2 glowing cyan accent bars of "FREEPORT VECTOR" blasted outward in deep space when
+/// the CPC Armada's plasma barrage shoots the title apart!
+priv fn bake_title_shatter_track() -> (bloodshot.RigidTrack, Vec<u8>, Vec<u8>) {
+    let w = bloodshot.RigidWorld.new(bloodshot.RigidConfig {
+        gravity: vec(0.0, 0.0, 0.0)
+        substep_hz: 120u32
+        ..bloodshot.RigidConfig {}
+    })
+    // 0..7: F R E E P O R T (silver titanium, kind = 0)
+    // 8..13: V E C T O R    (aerospace gold, kind = 1)
+    // 14..15: Left & Right glowing cyan accent divider rails (kind = 2)
+    let chars: Vec<u8> = [
+        70u8, 82u8, 69u8, 69u8, 80u8, 79u8, 82u8, 84u8,
+        86u8, 69u8, 67u8, 84u8, 79u8, 82u8,
+        45u8, 45u8,
+    ]
+    let kinds: Vec<u8> = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+        2u8, 2u8,
+    ]
+
+    for i in 0u64..16u64 {
+        let pos = if i < 8u64 {
+            vec((i.to_f32() - 3.5) * 4.20, 3.45, 0.0)
+        } else if i < 14u64 {
+            vec(((i - 8u64).to_f32() - 2.5) * 4.20, -3.45, 0.0)
+        } else if i == 14u64 {
+            vec(-8.4, 0.0, 0.0)
+        } else {
+            vec( 8.4, 0.0, 0.0)
+        }
+
+        let r_len = std.f32.sqrt(pos.x * pos.x + pos.y * pos.y) + 1.8
+        let nx = pos.x / r_len
+        let ny = pos.y / r_len
+        let h1 = hash_unit(i.to_u32(), 71u32)
+        let h2 = hash_unit(i.to_u32(), 72u32)
+        // Wide radial blast outward + strong tumbling drift so the approaching fleet flies cleanly
+        // straight through a dramatic ring of spinning 3D letter debris!
+        let speed = 10.5 + 9.5 * h1
+        let vz = -12.0 * (0.35 + h2) + (if (i % 3u64) == 0u64 { 11.5 } else { 0.0 })
+        let vel = vec(nx * speed, ny * speed * 1.15 + (if pos.y < 0.0 { -2.4 } else { 2.6 }), vz)
+        let omg = vec(
+            (h1 - 0.5) * 5.2,
+            (if pos.x >= 0.0 { 1.8 } else { -1.8 }) + (h2 - 0.5) * 2.4,
+            (if pos.y < 0.0 { -2.0 } else { 2.0 }) * (0.5 + h1),
+        )
+        let half = if i >= 14u64 { vec(7.8, 0.24, 0.34) } else { vec(1.55, 2.35, 0.72) }
+        let _ = w.push_body(bloodshot.BodySpec {
+            position: pos
+            velocity: vel
+            angular_velocity: omg
+            mass: 220.0
+            linear_damping: 0.012
+            angular_damping: 0.010
+            colliders: [bloodshot.RigidCollider { shape: .Obb { half }, surface: .Steel }]
+        })
+    }
+    (w.bake(5.6, 60u32), move chars, move kinds)
+}
+
+priv fn register_title_3d(mut g: bloodshot.Geometry3D) -> Title3DAssets {
+    let (track, chars, piece_kind) = bake_title_shatter_track()
+    let meshes = Vec.with_capacity<bloodshot.MeshId>(chars.len())
+    for ch in chars.view_of() {
+        meshes.push(g.add(build_block_letter(ch)))
+    }
+    Title3DAssets { piece_meshes: move meshes, piece_kind: move piece_kind, track: move track }
+}
+
+/// Emits:
+///   1. Lush deep-space cosmic nebula behind the 3D title (`X in [-80..+45], Z in [140..215]`)
+///      so `2.00..5.60 s` plays purely against starry deep space & glowing sapphire/cyan/amber clouds!
+///   2. Gleaming 3D metallic "FREEPORT VECTOR" + glowing cyan divider bars (`yaw = -PI/2` facing `-X`).
+///   3. Incoming CPC plasma laser salvo (`4.15..5.10 s`) shooting straight into the title letters!
+///   4. Sculpted multi-lobe impact bursts + flying hot metal sparks as the logo shatters (`4.85..9.80 s`)!
+priv fn emit_title_3d(
+    mut s: bloodshot.Scene3D,
+    t3d: Title3DAssets,
+    fm: FleetMeshes,
+    station: StationAssets,
+    t_film: f32,
+    shutter_s: f32,
+) {
+    if t_film < 1.98 || t_film > 10.20 { return }
+    let panel = station.light_panel
+
+    // 1. Atmospheric Deep-Space Cosmic Nebula backdrop behind the title along `+X/+Z` (>102 deg away
+    //    from Kestrel Station — GUARANTEED 0% station visible during the title & shatter!).
+    let neb_fade = 1.0 - ui.clamp01((t_film - 7.80) / 2.20)
+    if neb_fade > 0.02 {
+        // Deep sapphire-indigo galactic core cloud bank directly behind TITLE_ORIGIN along (+0.58, 0, +0.81)
+        s.mist(panel, bloodshot.Transform3D.at(vec(-38.0, 70.0, 224.0)).scaled(46.0, 28.0, 44.0), bloodshot.Mist3D {
+            extinction: vec(0.010 * neb_fade, 0.014 * neb_fade, 0.022 * neb_fade)
+            source: vec(0.28 * neb_fade, 0.92 * neb_fade, 2.35 * neb_fade)
+            roll: t_film * 0.14, folds: 0.92, seed: 8101u64
+        })
+        // Electric teal-cyan ionized rift ribbon slicing diagonally behind FREEPORT VECTOR
+        s.mist(panel, bloodshot.Transform3D.at(vec(-26.0, 62.0, 212.0)).scaled(36.0, 16.0, 32.0), bloodshot.Mist3D {
+            extinction: vec(0.008 * neb_fade, 0.012 * neb_fade, 0.016 * neb_fade)
+            source: vec(0.22 * neb_fade, 1.85 * neb_fade, 2.55 * neb_fade)
+            roll: -t_film * 0.18, folds: 0.88, seed: 8117u64
+        })
+        // Warm amber-copper star-nursery dust wisp on the lower-right nebula flank
+        s.mist(panel, bloodshot.Transform3D.at(vec(-58.0, 56.0, 232.0)).scaled(32.0, 16.0, 30.0), bloodshot.Mist3D {
+            extinction: vec(0.012 * neb_fade, 0.010 * neb_fade, 0.008 * neb_fade)
+            source: vec(1.85 * neb_fade, 0.82 * neb_fade, 0.36 * neb_fade)
+            roll: t_film * 0.11, folds: 0.90, seed: 8133u64
+        })
+    }
+
+    // 2. Smooth cinematic glide-in (`2.00..2.85 s`) before incoming CPC fire shatters the logo!
+    let enter_u = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01((t_film - 2.00) / 0.85))
+    let d_intro = 14.0 * (1.0 - enter_u)
+    let origin = TITLE_ORIGIN.add(vec(0.58 * d_intro, 0.0, 0.81 * d_intro))
+    let title_frame = bloodshot.Transform3D.at(origin).yaw(TITLE_YAW)
+
+    // True PBR metallic brushed aerospace titanium + molten gold (zero unmapped emission warning!)
+    // lit by sculpted 3-point space key & rim silk lights facing the camera (`-0.58, 0, -0.81`)!
+    let chrome_mat = bloodshot.Material3D {
+        albedo: vec(0.92, 0.97, 1.0), metallic: 0.72, roughness: 0.24
+        clearcoat: 0.78, coat_roughness: 0.08, specular_aa: 0.80
+        albedo_map: station.hull_albedo, roughness_map: station.hull_rough
+        normal_map: station.hull_normal, normal_strength: 0.38
+        height_map: station.hull_height, height_scale: 0.012, uv_scale: 0.65
+    }
+    let gold_mat = bloodshot.Material3D {
+        albedo: bloodshot.V3.srgb(254u8, 198u8, 72u8), metallic: 0.76, roughness: 0.22
+        clearcoat: 0.74, coat_roughness: 0.10, specular_aa: 0.80
+        roughness_map: station.hull_rough
+        normal_map: station.hull_normal, normal_strength: 0.38
+        height_map: station.hull_height, height_scale: 0.012, uv_scale: 0.65
+    }
+    let rail_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(1.8, 12.5, 18.5)
+    }
+
+    // 3-Point aerospace studio softbox silks in front of the rotated 3D logo (`title_frame` local +Z)!
+    let key_fade = 1.0 - ui.clamp01((t_film - 5.60) / 1.80)
+    if key_fade > 0.02 {
+        s.aimed_silk(panel, bloodshot.AimedSilk {
+            position: title_frame.point(vec(-14.0, 14.0, 24.0))
+            target: origin
+            width: 26.0, height: 14.0
+            flux: vec(1400.0 * key_fade, 1850.0 * key_fade, 2350.0 * key_fade)
+        })
+        s.aimed_silk(panel, bloodshot.AimedSilk {
+            position: title_frame.point(vec(16.0, -12.0, 22.0))
+            target: origin
+            width: 22.0, height: 12.0
+            flux: vec(1550.0 * key_fade, 1020.0 * key_fade, 420.0 * key_fade)
+        })
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: title_frame.point(vec(2.0, 4.0, 18.0))
+            intensity: vec(420.0 * key_fade, 560.0 * key_fade, 720.0 * key_fade)
+            softening2: 14.0, radius: 5.0, scatter: 0.0
+        })
+    }
+
+    let sh_t = t_film - TITLE_SHATTER_S
+    let sim_t0 = std.num.max<f32>(0.0, sh_t)
+    let sim_t1 = std.num.max<f32>(0.0, sh_t + shutter_s * 1.35)
+
+    for bi in 0u32..TITLE_PIECE_COUNT {
+        let idx = bi.to_u64()
+        let sh = t3d.track.sample_shutter(bi, sim_t0, sim_t1)
+        let loc0 = sh.open.rotation.to_transform(sh.open.position)
+        let loc1 = sh.close.rotation.to_transform(sh.close.position)
+        let xf0 = title_frame.compose(loc0)
+        let xf1 = title_frame.compose(loc1)
+        let k = t3d.piece_kind[idx]
+        let mat = if k == 2u8 {
+            rail_mat.clone()
+        } else if k == 1u8 {
+            gold_mat.clone()
+        } else {
+            chrome_mat.clone()
+        }
+        emit_ship_part(mut s, t3d.piece_meshes[idx], xf0, xf1, mat, "Title3D_Piece_${bi}")
+    }
+
+    // 3. Incoming CPC Plasma Laser Barrage (`4.15..5.25 s`) screaming OUT OF THE DEEP NEBULA
+    //    from behind/above the title (`title_frame` local `-Z` toward `+Z`) shooting the 3D letters apart!
+    if t_film >= 4.10 && t_film <= 5.30 {
+        let shots = [
+            (title_frame.point(vec(-38.0, 22.0, -72.0)), title_frame.point(vec(-9.0,  3.2, 0.0)), 4.18f32, false, 8211u64)
+            (title_frame.point(vec( 32.0, 18.0, -78.0)), title_frame.point(vec( 3.0, -2.5, 0.0)), 4.34f32, true,  8223u64)
+            (title_frame.point(vec(-24.0, 26.0, -68.0)), title_frame.point(vec(-1.5,  1.8, 0.0)), 4.48f32, false, 8237u64)
+            (title_frame.point(vec( 40.0, 14.0, -74.0)), title_frame.point(vec( 8.5, -3.0, 0.0)), 4.54f32, false, 8249u64)
+            (title_frame.point(vec(-18.0, 16.0, -70.0)), title_frame.point(vec( 6.5,  3.4, 0.0)), 4.60f32, true,  8263u64)
+            (title_frame.point(vec( 12.0, 22.0, -72.0)), title_frame.point(vec( 0.0,  0.0, 0.0)), 4.66f32, false, 8279u64)
+        ]
+        for (p_start, p_hit, t0_b, is_cyan, seed) in shots {
+            let u_b = (t_film - t0_b) / 0.34
+            if u_b >= 0.0 && u_b <= 1.25 {
+                let p0 = p_start.lerp(p_hit, u_b)
+                let p1 = p_start.lerp(p_hit, u_b + 0.14)
+                let dir = p_hit.sub(p_start).unit()
+                emit_plasma_bolt(mut s, station, p0, p1, dir, is_cyan, seed)
+            }
+        }
+    }
+
+    // 4. Sculpted multi-point plasma impact detonations + flying orange-white shrapnel sparks
+    //    right as the title is blasted apart (`4.85..6.80 s`) — crisp, NEVER white-washed!
+    if sh_t > 0.0 && sh_t < 1.95 {
+        let u = ui.clamp01(sh_t / 1.95)
+        let heat = (1.0 - u) * (1.0 - u)
+        let hits = [
+            (vec(-7.5,  2.8, 0.0), 1.0f32, 8301u64)
+            (vec( 1.2, -1.5, 0.0), 1.25f32, 8317u64)
+            (vec( 8.0,  2.2, 0.0), 0.90f32, 8333u64)
+        ]
+        for (h_off, sc, seed) in hits {
+            let hp = title_frame.point(h_off)
+            let rad = (1.4 + 5.8 * bloodshot.ease_at(bloodshot.Ease.ExpoOut, u)) * sc
+            let smoke = 0.24 * (1.0 - 0.5 * u)
+            s.mist(panel, bloodshot.Transform3D.at(hp).scaled(rad * 0.95, rad * 0.72, rad * 1.15), bloodshot.Mist3D {
+                extinction: vec(smoke, smoke * 0.85, smoke * 0.75)
+                source: vec(18.0 * heat, 7.2 * heat, 1.8 * heat)
+                roll: t_film * 5.8 + sc, folds: 0.96, seed
+            })
+        }
+        // 14 incandescent flying metal sparks shooting radially outward through the debris!
+        let spark_mat = bloodshot.Material3D {
+            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+            emission: vec(38.0 * (0.25 + heat), 18.0 * (0.25 + heat), 5.5 * (0.25 + heat))
+        }
+        for si in 0u32..14u32 {
+            let az = si.to_f32() * 0.4488 + 0.21
+            let el = -0.75 + 1.50 * hash_unit(si, 81u32)
+            let dir = vec(std.f32.cos(az) * std.f32.cos(el), std.f32.sin(el), std.f32.sin(az) * std.f32.cos(el)).unit()
+            let dist0 = 2.0 + (18.0 + 12.0 * hash_unit(si, 82u32)) * u
+            let dist1 = dist0 + 1.4
+            let y_ang = std.f32.atan2(dir.x, dir.z)
+            let p_ang = -std.f32.asin(std.f32.clamp(dir.y, -0.99, 0.99))
+            let sp0 = bloodshot.Transform3D.at(origin.add(dir.mul(dist0))).yaw(y_ang).pitch(p_ang)
+            let sp1 = bloodshot.Transform3D.at(origin.add(dir.mul(dist1))).yaw(y_ang).pitch(p_ang)
+            emit_ship_part(mut s, fm.spark_mesh, sp0, sp1, spark_mat.clone(), "Title_Shatter_Spark")
+        }
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: origin.add(vec(-6.0, 0.0, 0.0))
+            intensity: vec(1100.0 * heat, 540.0 * heat, 180.0 * heat)
+            softening2: 6.0, radius: 2.2, scatter: 0.0
+        })
+    }
+}

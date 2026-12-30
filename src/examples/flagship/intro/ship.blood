@@ -374,10 +374,36 @@ priv fn build_hull_keel() -> bloodshot.Mesh3D {
         }
     }
 
-    // Side-by-side hull-weld Airlock Docking Collars bolted onto Port & Starboard midship flanks!
-    let dock_collar = bloodshot.Mesh3D.ring(0.58, 0.84, 0.34, 0.04, 24)
-    m.push_mesh(dock_collar, bloodshot.Transform3D.at(vec(-3.26, 1.56, -3.85)).rotated_about(vec(0.0, 0.0, 1.0), half_pi))
-    m.push_mesh(dock_collar, bloodshot.Transform3D.at(vec( 3.26, 1.56, -3.85)).rotated_about(vec(0.0, 0.0, 1.0), -half_pi))
+    // Recessed armored side Airlock Docking Bay Doors cleanly forward of the wing root
+    // (replaces the awkward half-round ring above the wing!) + heavy exterior hull greebles!
+    for side in [-1.0f32, 1.0f32] {
+        // Armored rectangular side airlock bulkhead frame & recessed door hatch (`z = -0.35..+0.45`)
+        m.push_beveled_box(vec(0.22, 1.32, 1.12), 0.04, 1, bloodshot.Transform3D.at(vec(side * 3.16, 1.54, -0.05)))
+        m.push_beveled_box(vec(0.28, 0.14, 1.24), 0.02, 1, bloodshot.Transform3D.at(vec(side * 3.20, 2.22, -0.05)))
+        m.push_beveled_box(vec(0.28, 0.14, 1.24), 0.02, 1, bloodshot.Transform3D.at(vec(side * 3.20, 0.86, -0.05)))
+        // Heavy dorsal cargo-bay coolant manifold pipes & structural crane gantry rails (`z = -7.2..-0.8`)!
+        m.push_tube(vec(side * 1.42, 2.98, -7.15), vec(side * 1.42, 2.98, -0.85), bloodshot.TubeOptions { r0: 0.075, r1: 0.075, segments: 12, cap: true })
+        m.push_tube(vec(side * 1.66, 2.96, -6.95), vec(side * 1.66, 2.96, -1.25), bloodshot.TubeOptions { r0: 0.050, r1: 0.050, segments: 10, cap: true })
+        // Heavy dorsal rib stanchions & clamp bridges across roof pipes
+        for rz in [-6.4f32, -4.8f32, -3.2f32, -1.6f32] {
+            m.push_beveled_box(vec(0.54, 0.14, 0.24), 0.02, 1, bloodshot.Transform3D.at(vec(side * 1.54, 2.98, rz)))
+        }
+        // Armored side hull heat-radiator fins & inspection bumper ribs along freighter flanks!
+        for rz in [-6.6f32, -5.6f32, -4.6f32, -2.4f32, -1.4f32] {
+            m.push_beveled_box(vec(0.24, 0.65, 0.16), 0.02, 1, bloodshot.Transform3D.at(vec(side * 3.24, 2.18, rz)))
+        }
+        // Heavy stern thruster bumper cages & vectoring baffle vanes around main bells!
+        m.push_beveled_box(vec(0.14, 1.38, 0.55), 0.02, 1, bloodshot.Transform3D.at(vec(side * 3.06, 1.45, -7.85)))
+        m.push_beveled_box(vec(1.38, 0.12, 0.55), 0.02, 1, bloodshot.Transform3D.at(vec(side * 2.35, 0.72, -7.85)))
+        // External draped power-bus conduit running from wingroot up to dorsal fin!
+        m.push_cable(vec(side * 2.85, 1.75, -5.20), vec(side * 2.42, 2.95, -5.85), bloodshot.CableOptions {
+            sag: 0.09, radius: 0.045, steps: 10, segments: 8
+        })
+    }
+    // Asymmetric port dorsal sensor dish blister & exposed midship maintenance hatch!
+    let dish = bloodshot.Mesh3D.ring(0.14, 0.42, 0.08, 0.02, 18)
+    m.push_mesh(dish, bloodshot.Transform3D.at(vec(-1.75, 3.28, -1.15)).pitch(0.55).yaw(-0.35))
+    m.push_strut(vec(-1.75, 2.94, -1.15), vec(-1.75, 3.26, -1.15), 0.06, 0.06)
 
     // Outboard stern engine shrouds flanking the open aft loading ramp!
     let main_shroud = bloodshot.Mesh3D.arc_shell(bloodshot.ArcShellOptions {
@@ -984,21 +1010,23 @@ priv fn emit_ship_and_wren(
     thruster_gain: f32,
     t_film: f32,
 ) {
-    // Calibrated weathered industrial alloy with POM panel-line/bolt depth, AO crevices & clearcoat pop!
+    // Used-Future heavily weathered freighter alloy with GPU Parallax Occlusion Mapping (POM)
+    // and full-bleed ComfyUI armor plating maps (100% wgpu-GPU compatible!).
     let hull_mat = bloodshot.Material3D {
-        albedo: vec(0.94, 0.96, 1.0), metallic: 0.72, roughness: 0.78
-        base_ior: 1.54, clearcoat: 0.28, coat_roughness: 0.16, specular_aa: 0.72
-        albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
-        normal_map: assets.hull_normal, normal_strength: 0.88
-        ao_map: assets.hull_ao, ao_strength: 0.85
-        height_map: assets.hull_height, height_scale: 0.010, uv_scale: 1.0
+        albedo: vec(0.84, 0.87, 0.92), metallic: 0.66, roughness: 0.82
+        base_ior: 1.52, clearcoat: 0.16, coat_roughness: 0.24, specular_aa: 0.78
+        albedo_map: assets.dock_albedo, roughness_map: assets.dock_rough
+        normal_map: assets.dock_normal, normal_strength: 0.95
+        ao_map: assets.dock_ao, ao_strength: 0.94
+        height_map: assets.dock_height, height_scale: 0.022, uv_scale: 0.48
     }
     let keel_mat = bloodshot.Material3D {
-        albedo: vec(0.28, 0.31, 0.36), metallic: 0.80, roughness: 0.74
-        base_ior: 1.50, specular_aa: 0.78
+        albedo: vec(0.26, 0.29, 0.34), metallic: 0.78, roughness: 0.76
+        base_ior: 1.50, specular_aa: 0.80
         albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
-        normal_map: assets.hull_normal, normal_strength: 0.65
-        ao_map: assets.hull_ao, ao_strength: 0.75, uv_scale: 1.35
+        normal_map: assets.hull_normal, normal_strength: 0.80
+        ao_map: assets.hull_ao, ao_strength: 0.88
+        height_map: assets.hull_height, height_scale: 0.016, uv_scale: 1.35
     }
     let amber_mat = bloodshot.Material3D {
         albedo: bloodshot.V3.srgb(240u8, 162u8, 30u8), metallic: 0.12, roughness: 0.34
@@ -1073,10 +1101,11 @@ priv fn emit_ship_and_wren(
     let r1 = h1.compose(bloodshot.Transform3D.at(ramp_hinge).pitch(close.ramp_rad))
     emit_ship_part(mut s, meshes.cargo_ramp, r0, r1, keel_mat.clone(), "FV_Regulus_1_Cargo_Ramp")
     let int_crate_mat = bloodshot.Material3D {
-        albedo: vec(0.84, 0.88, 0.94), metallic: 0.58, roughness: 0.66, specular_aa: 0.85
+        albedo: vec(0.84, 0.88, 0.94), metallic: 0.58, roughness: 0.68, specular_aa: 0.85
         albedo_map: assets.crate_albedo, roughness_map: assets.crate_rough
-        normal_map: assets.crate_normal, normal_strength: 0.80
-        ao_map: assets.crate_ao, ao_strength: 0.80, uv_scale: 0.85
+        normal_map: assets.crate_normal, normal_strength: 0.88
+        ao_map: assets.crate_ao, ao_strength: 0.85
+        height_map: assets.crate_height, height_scale: 0.018, uv_scale: 0.85
     }
     let int_screen_mat = bloodshot.Material3D {
         albedo: vec(0.06, 0.10, 0.14), metallic: 0.12, roughness: 0.25, specular_aa: 0.80

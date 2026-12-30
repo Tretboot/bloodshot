@@ -35,6 +35,7 @@ priv struct IntroRig {
     priv station: StationAssets
     priv sim: SimAssets
     priv cruiser_break: CruiserBreakAssets
+    priv title_3d: Title3DAssets
 }
 
 priv fn bind_controls(mut params: bloodshot.FilmParams) -> IntroParams fails { bloodshot.Error } {
@@ -104,20 +105,35 @@ priv fn shot_camera(t_film: f32, shot: u8) -> bloodshot.Camera3D {
     let ship_pos = pose.hull.origin
     let phys = evaluate_physics_camera_motion(t_film, shot)
 
-    // Shot 1 (6.000..16.000 s = 10.0 s): CPC Armada Flyby & Dramatic Rush-Zoom Into Kestrel Station!
+    // Shot 1 (2.000..16.000 s): Epic Wing Commander / Star Wars Deep-Space Opener!
+    //   - `2.00..4.85 s`: Gleaming 3D "FREEPORT VECTOR" metallic title floats against pure starry
+    //                     deep space & glowing sapphire/cyan/amber cosmic nebula (zero station!)
+    //   - `4.85..6.80 s`: Incoming CPC plasma salvo SHOOTS THE TITLE APART; the colossal Armada
+    //                     roars straight through the tumbling 3D metallic letter debris!
+    //   - `6.80..16.00 s`: Sweeping camera PAN following the Armada's blazing engines around onto
+    //                     Kestrel Station under siege, rushing straight toward Hangar Bay 7!
     if shot == 1u8 {
-        let u = bloodshot.ease_at(
-            bloodshot.Ease.Bezier { x1: 0.48, y1: 0.0, x2: 0.86, y2: 1.0 },
-            ui.clamp01((t_film - 6.00) / 10.00),
-        )
-        let eye = vec(-30.0 * (1.0 - u), 12.5 - 6.0 * u, 192.0 - 164.0 * u)
-        let aim = vec(6.0 * (1.0 - u), 8.0 - 2.0 * u, 18.0)
-        let focal = 0.028 + 0.026 * u * u
+        let shatter_hit = bloodshot.CameraImpulse {
+            at_s: 4.88
+            peak: bloodshot.CameraOffset { lift: -0.42, truck: 0.38, roll_deg: -3.8, tilt_deg: 1.9 }
+            hz: 4.2
+            half_life_s: 0.36
+        }.at(t_film.to_f64())
+        let comb = ExternalMotionSample { offset: phys.offset.add(shatter_hit), fov_delta_m: 0.0 }
+        // Start pointing >102 degrees AWAY from Kestrel Station (`+X/+Z` into pure deep space &
+        // cosmic nebula!), watch the CPC barrage shatter "FREEPORT VECTOR", let the warships roar
+        // through the tumbling letter debris CLOSE PAST the lens (`t = 5.6..7.8 s`), then execute a
+        // sweeping >110-degree camera PAN following the fleet's engines onto Kestrel Station!
         let keys = [
-            CameraKeyframe { t_s: 6.00, eye, target: aim, focal_m: focal, f_stop: 14.0, roll_deg: -3.5 * (1.0 - u) }
-            CameraKeyframe { t_s: 16.05, eye, target: aim, focal_m: focal, f_stop: 14.0, roll_deg: -3.5 * (1.0 - u) }
+            CameraKeyframe { t_s: 2.00,  eye: vec(-108.0, 62.0, 120.0), target: vec(-70.0, 66.0, 174.0), focal_m: 0.036, f_stop: 14.0, roll_deg:  0.0 }
+            CameraKeyframe { t_s: 4.85,  eye: vec(-104.0, 62.0, 124.0), target: vec(-70.0, 66.0, 174.0), focal_m: 0.035, f_stop: 14.0, roll_deg: -1.0 }
+            CameraKeyframe { t_s: 6.15,  eye: vec(-100.0, 60.0, 128.0), target: vec(-62.0, 58.0, 152.0), focal_m: 0.030, f_stop: 14.0, roll_deg: -3.4 }
+            CameraKeyframe { t_s: 7.75,  eye: vec( -90.0, 50.0, 124.0), target: vec(-30.0, 38.0,  96.0), focal_m: 0.028, f_stop: 14.0, roll_deg: -5.2 }
+            CameraKeyframe { t_s: 9.60,  eye: vec( -62.0, 34.0, 108.0), target: vec( -4.0, 18.0,  30.0), focal_m: 0.029, f_stop: 14.0, roll_deg: -3.6 }
+            CameraKeyframe { t_s: 12.60, eye: vec( -12.0, 13.0,  78.0), target: vec(  0.0,  8.0,  18.0), focal_m: 0.035, f_stop: 14.0, roll_deg: -1.2 }
+            CameraKeyframe { t_s: 16.05, eye: vec(   0.0,  6.5,  28.0), target: vec(  0.0,  6.0,  18.0), focal_m: 0.052, f_stop: 14.0, roll_deg:  0.0 }
         ]
-        return sample_camera_track(keys, t_film, phys)
+        return sample_camera_track(keys, t_film, comb)
     }
 
     // Shot 2 (16.000..20.000 s = 4.0 s): One-Take Walk-In Boarding Steadicam!
@@ -227,14 +243,16 @@ priv fn shot_camera(t_film: f32, shot: u8) -> bloodshot.Camera3D {
         return sample_camera_track(keys, t_film, phys)
     }
 
-    // Shot 5 (30.400..33.900 s): Dramatic Cockpit Intercut — HD-2D Nova + FTL Charge & Vacuum Jump!
+    // Shot 5 (30.400..33.900 s): Dramatic Cockpit Intercut — HOSAS Snap-Off Comedy Gag & FTL Jump!
+    // Slightly wider lens (`0.043..0.047 m`) frames BOTH the intact left-side flight stick AND the
+    // sparking snapped right-side throttle socket + the broken 3D stick flying back over Nova's shoulder!
     if shot == 5u8 {
-        let p0 = pose.hull.point(vec(-0.14, 1.90, 2.74))
-        let p1 = pose.hull.point(vec(-0.10, 1.84, 2.52))
-        let a0 = pose.hull.point(vec(0.0, 1.67, 1.26))
+        let p0 = pose.hull.point(vec(-0.12, 1.90, 2.74))
+        let p1 = pose.hull.point(vec(-0.08, 1.86, 2.58))
+        let a0 = pose.hull.point(vec(0.02, 1.63, 1.26))
         let keys = [
-            CameraKeyframe { t_s: 30.40, eye: p0, target: a0, focal_m: 0.050, f_stop: 4.0, roll_deg: 2.0 }
-            CameraKeyframe { t_s: 33.95, eye: p1, target: a0, focal_m: 0.056, f_stop: 3.6, roll_deg: -1.5 }
+            CameraKeyframe { t_s: 30.40, eye: p0, target: a0, focal_m: 0.043, f_stop: 4.0, roll_deg: 1.8 }
+            CameraKeyframe { t_s: 33.95, eye: p1, target: a0, focal_m: 0.047, f_stop: 3.8, roll_deg: -1.4 }
         ]
         return sample_camera_track(keys, t_film, phys)
     }
@@ -435,64 +453,86 @@ priv fn emit_lights(
         }
     }
 
-    // Shot 1 (CPC Fleet Approach & Station Zoom): dramatic raking sun + cool space fill.
+    // Shot 1 (3D Title -> CPC Fleet Smash-Through -> Station Zoom): dramatic raking sun +
+    // cool cyan/gold specular rim silk sculpting the gleaming 3D metallic title letters & warships!
     if shot == 1u8 {
-        s.directional(panel, vec(-0.52, -0.42, -0.74).unit(), 0.45, vec(9.6, 9.2, 8.6))
+        s.directional(panel, vec(-0.52, -0.42, -0.74).unit(), 0.45, vec(10.5, 10.0, 9.4))
         s.aimed_silk(panel, bloodshot.AimedSilk {
-            position: vec(-55.0, 35.0, 140.0), target: vec(0.0, 10.0, 18.0)
-            width: 36.0, height: 22.0, flux: vec(240.0, 360.0, 560.0)
+            position: vec(-42.0, 32.0, 162.0), target: vec(0.0, 16.0, 105.0)
+            width: 44.0, height: 26.0, flux: vec(260.0, 420.0, 640.0)
         })
-    }
-
-    // Shot 2 (Walk-In Boarding & Canopy Seal): Targeted HD-2D Dynamic-Light Tech-Demo Setup!
-    //   1. Cyan console uplight (pulses cleanly as Nova presses the ignition button!)
-    //   2. Warm freighter corridor rim light behind Nova
-    //   3. Sweeping warm-amber overhead gantry key rolling left->right across Nova's alpha-masked
-    //      HD-2D normal map (`17.4..20.0 s`) to showcase real-time 2.5D character relighting!
-    if shot == 2u8 {
-        let seal = ui.clamp01((t_film - 18.20) / 0.65)
-        let console_light = pose.hull.point(vec(-0.18, 1.62, 1.88))
-        s.point_light(panel, bloodshot.PointLight3D {
-            position: console_light
-            intensity: vec(0.45, 1.85 + 1.15 * seal, 2.85 + 1.75 * seal)
-            softening2: 0.24, radius: 0.36, scatter: 0.0
-        })
-        let corridor_light = pose.hull.point(vec(-0.25, 2.24, -1.65))
-        s.point_light(panel, bloodshot.PointLight3D {
-            position: corridor_light
-            intensity: vec(8.8, 5.8, 3.2)
-            softening2: 0.38, radius: 0.50, scatter: 0.0
-        })
-        if t_film >= 17.40 {
-            let sweep_u = ui.clamp01((t_film - 17.40) / 2.60)
-            let gx = -1.15 + 2.30 * sweep_u
-            s.point_light(panel, bloodshot.PointLight3D {
-                position: pose.hull.point(vec(gx, 2.25, 2.20))
-                intensity: vec(8.5, 5.2, 2.4)
-                softening2: 0.30, radius: 0.42, scatter: 0.0
+        if t_film < 6.50 {
+            s.aimed_silk(panel, bloodshot.AimedSilk {
+                position: vec(38.0, 8.0, 152.0), target: TITLE_ORIGIN
+                width: 32.0, height: 18.0, flux: vec(540.0, 340.0, 140.0)
             })
         }
     }
 
-    // Shot 5 (Cockpit Intercut: FTL Jump Initiation): Clean calibrated cyan/amber dynamic
-    // normal-map relight on Canon Alert Nova (rich blue hair preserved — zero over-exposure!).
+    // Shot 2 (Walk-In Boarding & Canopy Seal): Sculpted Low-Key Cinematic HD-2D Relighting!
+    //   1. Gentle bi-color side ambient bounce ONLY from the left-red & right-blue mini-panels
+    //      (zero flat frontal floodlight -> preserves deep 3D shadow contrast & plastic normal relief!)
+    //   2. Warm rear corridor rim separating Nova's silhouette from the bucket chair
+    //   3. Crisp steep diagonal overhead gantry key outside the canopy casting real 3D canopy-bar
+    //      shadows & raking self-shadow across Nova's alpha-masked HD-2D normal map (`17.4..20.0 s`)!
+    if shot == 2u8 {
+        let seal = ui.clamp01((t_film - 18.20) / 0.65)
+        // Left-side mini-display warm red-amber ambient bounce (`-X`, viewer's LEFT)
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: pose.hull.point(vec(-0.42, 1.66, 1.48))
+            intensity: vec(0.95, 0.24, 0.09)
+            softening2: 0.14, radius: 0.16, scatter: 0.0
+        })
+        // Right-side mini-display cool blue-cyan ambient bounce (`+X`, viewer's RIGHT)
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: pose.hull.point(vec(0.42, 1.66, 1.48))
+            intensity: vec(0.10, 0.56 + 0.24 * seal, 1.08 + 0.42 * seal)
+            softening2: 0.14, radius: 0.16, scatter: 0.0
+        })
+        let corridor_light = pose.hull.point(vec(-0.25, 2.24, -1.65))
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: corridor_light
+            intensity: vec(4.6, 3.0, 1.7)
+            softening2: 0.35, radius: 0.36, scatter: 0.0
+        })
+        if t_film >= 17.40 {
+            // Steep small-radius raking key light outside the glass casting sharp 3D canopy shadows!
+            let sweep_u = ui.clamp01((t_film - 17.40) / 2.60)
+            let gx = -1.35 + 2.55 * sweep_u
+            s.point_light(panel, bloodshot.PointLight3D {
+                position: pose.hull.point(vec(gx, 2.72, 1.88))
+                intensity: vec(5.8, 4.9, 3.9)
+                softening2: 0.12, radius: 0.14, scatter: 0.0
+            })
+        }
+    }
+
+    // Shot 5 (Cockpit Intercut: HOSAS Snap Gag & FTL Jump): Sculpted Bi-Color Shadow Relighting!
+    // Gentle red-amber left panel + cool blue-cyan right panel ambient bounce plus a steep small-radius
+    // raking exterior key light casting physical 3D canopy shadows & sculptural plastic normal relief!
     if shot == 5u8 {
         let dt = t_film - 30.40
         let charge = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.55, y1: 0.0, x2: 0.85, y2: 1.0 }, ui.clamp01(dt / 2.95))
-        let sweep_x = -0.85 + 1.70 * ui.clamp01(dt / 2.80)
-        let console_light = pose.hull.point(vec(sweep_x * 0.45, 1.56, 1.92))
+        // Subtle warm red-amber side ambient light from the left display panel (`-X`)
         s.point_light(panel, bloodshot.PointLight3D {
-            position: console_light
-            intensity: vec(0.35 + 1.2 * charge, 1.45 + 3.4 * charge, 2.45 + 5.2 * charge)
-            softening2: 0.28, radius: 0.38, scatter: 0.0
+            position: pose.hull.point(vec(-0.42, 1.66, 1.48))
+            intensity: vec(1.10, 0.25, 0.10)
+            softening2: 0.14, radius: 0.16, scatter: 0.0
         })
-        // Warm grazing battle-rim light from opposite side carving crisp 2.5D shadow relief across Nova!
+        // Subtle cool blue-cyan side ambient light from the right display panel (`+X`, pulses on FTL!)
         s.point_light(panel, bloodshot.PointLight3D {
-            position: pose.hull.point(vec(-sweep_x * 0.95, 2.05, 1.85))
-            intensity: vec(6.5 * (1.0 - 0.5 * charge), 3.4 * (1.0 - 0.5 * charge), 1.4 + 2.5 * charge)
-            softening2: 0.32, radius: 0.42, scatter: 0.0
+            position: pose.hull.point(vec(0.42, 1.66, 1.48))
+            intensity: vec(0.12 + 0.18 * charge, 0.60 + 0.68 * charge, 1.15 + 1.25 * charge)
+            softening2: 0.14, radius: 0.16, scatter: 0.0
         })
-        s.directional(panel, vec(0.55, -0.45, -0.70).unit(), 0.45, vec(0.55, 0.72, 1.05))
+        // Steep diagonal grazing exterior star/battle key light casting crisp 3D shadow across Nova!
+        let sweep_x = -1.45 + 2.40 * ui.clamp01(dt / 3.10)
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: pose.hull.point(vec(sweep_x, 2.76, 1.82))
+            intensity: vec(5.4 * (1.0 - 0.35 * charge), 4.4, 3.8 + 2.2 * charge)
+            softening2: 0.12, radius: 0.14, scatter: 0.0
+        })
+        s.directional(panel, vec(0.55, -0.45, -0.70).unit(), 0.45, vec(0.42, 0.54, 0.78))
     }
 
     if shot == 3u8 || shot == 4u8 || shot == 6u8 {
@@ -653,6 +693,7 @@ priv fn expose_frame(
         )
     }
     if shot == 1u8 {
+        emit_title_3d(mut s, rig.title_3d, rig.fleet, rig.station, t_film, shutter_s)
         emit_approach_fleet(mut s, rig.fleet, rig.station, t_film, shutter_s)
     } else if shot == 4u8 || (shot == 3u8 && evaluate_hangar_door_open(t_film) > 0.04) {
         emit_attacking_fleet(mut s, rig.fleet, rig.station, t_film, shutter_s)
@@ -737,7 +778,9 @@ priv fn draw_3d_section(
 impl bloodshot.Painter for IntroRig {
     fn draw(r: IntroRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
         v.stack("intro", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
-            let is_3d = sample.t_ns >= bloodshot.ms(CUT_APPROACH_MS)
+            // Seamless transition at `2.00 s` (`BEAT_FREEPORT_MS`): 2D "TRETBOOT PRÄSENTIERT" ->
+            // gleaming 3D physical "FREEPORT VECTOR" title logo smashed through by the CPC Armada!
+            let is_3d = sample.t_ns >= bloodshot.ms(BEAT_FREEPORT_MS)
             if !is_3d {
                 draw_title_card(sample.t_ns, mut stage, mut _v)
             } else {
@@ -761,9 +804,10 @@ priv fn build_scene(move cfg: IntroParams, wav_path: Option<str>) -> bloodshot.S
     let fleet = register_fleet_meshes(mut g)
     let sim = register_sim_assets(mut g)
     let cruiser_break = register_cruiser_breakup(mut g)
+    let title_3d = register_title_3d(mut g)
     let has_crash_cut = cfg.crash_cargo
     let is_ova480 = cfg.tier.tier is .Ova480 || cfg.tier.tier is .Ova480Clean
-    let rig = IntroRig { cfg: move cfg, ship, cockpit, fleet, station, sim, cruiser_break }
+    let rig = IntroRig { cfg: move cfg, ship, cockpit, fleet, station, sim, cruiser_break, title_3d }
 
     let seq = bloodshot.Seq.new()
     seq.seek(bloodshot.ms(BEAT_PRESENTS_MS))
@@ -804,7 +848,7 @@ priv fn build_scene(move cfg: IntroParams, wav_path: Option<str>) -> bloodshot.S
     }
 
     let cut_list: Vec<u64> = [
-        bloodshot.ms(CUT_APPROACH_MS)
+        bloodshot.ms(BEAT_FREEPORT_MS)
         bloodshot.ms(CUT_COCKPIT_MS)
         bloodshot.ms(CUT_HANGAR_MS)
         bloodshot.ms(CUT_BAY_MS)
