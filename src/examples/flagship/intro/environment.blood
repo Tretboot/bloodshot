@@ -10,6 +10,19 @@ priv struct StationAssets {
     priv hull_normal: bloodshot.Map3D
     priv hull_ao: bloodshot.Map3D
     priv hull_height: bloodshot.Map3D
+    priv dock_albedo: bloodshot.Map3D
+    priv dock_rough: bloodshot.Map3D
+    priv dock_normal: bloodshot.Map3D
+    priv dock_ao: bloodshot.Map3D
+    priv crate_albedo: bloodshot.Map3D
+    priv crate_rough: bloodshot.Map3D
+    priv crate_normal: bloodshot.Map3D
+    priv crate_ao: bloodshot.Map3D
+    priv terminal_emissive: bloodshot.Map3D
+    priv terminal_normal: bloodshot.Map3D
+    priv terminal_rough: bloodshot.Map3D
+    priv terminal_ao: bloodshot.Map3D
+    priv has_terminal_pbr: bool
     priv deck_albedo: bloodshot.Map3D
     priv deck_rough: bloodshot.Map3D
     priv deck_normal: bloodshot.Map3D
@@ -23,7 +36,6 @@ priv struct StationAssets {
     priv hangar_trusses: bloodshot.MeshId
     priv hangar_pad_amber: bloodshot.MeshId
     priv hangar_runway_cyan: bloodshot.MeshId
-    priv hangar_beacons_magenta: bloodshot.MeshId
     priv hangar_ceiling_fixtures: bloodshot.MeshId
     priv hangar_door_stbd: bloodshot.MeshId
     priv hangar_door_port: bloodshot.MeshId
@@ -35,6 +47,60 @@ priv struct StationAssets {
     priv station_red_beacons: bloodshot.MeshId
     priv planet_sphere: bloodshot.MeshId
     priv light_panel: bloodshot.MeshId
+}
+
+/// Optional local ComfyUI PBR sRGB albedo/emissive PNG loader (falls back hermetically to procedural map).
+priv fn load_opt_srgb_map(
+    mut g: bloodshot.Geometry3D,
+    path: str,
+    fallback: bloodshot.Map3D,
+) -> bloodshot.Map3D needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    if !(std.sys.Fs.exists(path) ?? false) { return fallback }
+    let dec = bloodshot.decode_image_rgba(path)?
+    g.image(dec.width, dec.height, dec.rgba.view_of())?
+}
+
+/// Optional local ComfyUI PBR grayscale linear map loader (roughness / AO).
+priv fn load_opt_gray_map(
+    mut g: bloodshot.Geometry3D,
+    path: str,
+    fallback: bloodshot.Map3D,
+) -> bloodshot.Map3D needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    if !(std.sys.Fs.exists(path) ?? false) { return fallback }
+    let dec = bloodshot.decode_image_rgba(path)?
+    let f = bloodshot.Field2D.zeros(dec.width, dec.height)
+    let w = dec.width.to_u64()
+    let h = dec.height.to_u64()
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let idx = (y * w + x) * 4u64
+            f.set(x.to_u32(), y.to_u32(), dec.rgba[idx].to_f32() / 255.0)
+        }
+    }
+    f.upload_linear(mut g)?
+}
+
+/// Optional local ComfyUI PBR tangent-space normal map PNG loader (`[0..255]` -> `[-1..1]` RGBA16Unorm).
+priv fn load_opt_normal_map(
+    mut g: bloodshot.Geometry3D,
+    path: str,
+    fallback: bloodshot.Map3D,
+) -> bloodshot.Map3D needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    if !(std.sys.Fs.exists(path) ?? false) { return fallback }
+    let dec = bloodshot.decode_image_rgba(path)?
+    let c = bloodshot.Color2D.zeros(dec.width, dec.height)
+    let w = dec.width.to_u64()
+    let h = dec.height.to_u64()
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let idx = (y * w + x) * 4u64
+            let nx = (dec.rgba[idx].to_f32() / 255.0) * 2.0 - 1.0
+            let ny = (dec.rgba[idx + 1u64].to_f32() / 255.0) * 2.0 - 1.0
+            let nz = (dec.rgba[idx + 2u64].to_f32() / 255.0) * 2.0 - 1.0
+            c.set(x.to_u32(), y.to_u32(), bloodshot.Rgba2D { r: nx, g: ny, b: nz, a: 1.0 })
+        }
+    }
+    c.upload_normal16(mut g)?
 }
 
 /// AAA weathered aerospace armor plating (`512x512`) with deep recessed panel seams,
@@ -402,21 +468,12 @@ priv fn build_hangar_runway_cyan() -> bloodshot.Mesh3D {
     m
 }
 
-priv fn build_hangar_beacons_magenta() -> bloodshot.Mesh3D {
-    let m = bloodshot.Mesh3D {}
-    m.push_box_xform(vec(0.24, 9.6, 0.28), bloodshot.Transform3D.at(vec(-14.32, 5.8, 17.65)), 1.0)
-    m.push_box_xform(vec(0.24, 9.6, 0.28), bloodshot.Transform3D.at(vec(14.32, 5.8, 17.65)), 1.0)
-    m.push_box_xform(vec(26.0, 0.24, 0.24), bloodshot.Transform3D.at(vec(0.0, 11.12, 17.65)), 1.0)
-    m
-}
-
 priv fn build_hangar_ceiling_fixtures() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
-    // Shifted slightly forward (`Z = -2.2`) so the bright fixture doesn't glare directly across
-    // Nova's face in Shot 1's closing canopy glass while still sculpting the pad below!
-    m.push_box_xform(vec(7.5, 0.14, 1.8), bloodshot.Transform3D.at(vec(0.0, 12.48, -2.2)), 1.0)
-    m.push_box_xform(vec(8.2, 0.14, 2.2), bloodshot.Transform3D.at(vec(0.0, 12.48, 4.6)), 1.0)
-    m.push_box_xform(vec(9.5, 0.14, 2.0), bloodshot.Transform3D.at(vec(0.0, 12.48, 12.6)), 1.0)
+    // Keep pad ceiling clear above z = -4..-1 so ZERO bright white rectangle glares across
+    // Captain Nova's chest in Shot 2's optical cockpit windshield!
+    m.push_box_xform(vec(8.2, 0.14, 2.2), bloodshot.Transform3D.at(vec(0.0, 12.48, 5.8)), 1.0)
+    m.push_box_xform(vec(9.5, 0.14, 2.0), bloodshot.Transform3D.at(vec(0.0, 12.48, 13.0)), 1.0)
     m
 }
 
@@ -575,15 +632,35 @@ priv fn build_station_red_beacons() -> bloodshot.Mesh3D {
     m
 }
 
-priv fn build_station_assets(mut g: bloodshot.Geometry3D) -> StationAssets fails { bloodshot.Error } {
+priv fn build_station_assets(mut g: bloodshot.Geometry3D) -> StationAssets needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
     let (hull_albedo, hull_rough, hull_normal, hull_ao, hull_height) = bake_hull_maps(mut g)?
     let (deck_albedo, deck_rough, deck_normal) = bake_deck_maps(mut g)?
     let station_windows = bake_station_window_map(mut g)?
     let (planet_albedo, planet_rough, planet_normal) = bake_planet_maps(mut g)?
     let starfield_hdr = bake_starfield_hdr(mut g)?
 
+    // Optional local ComfyUI PBR pack in gitignored `target/pbr_pack/` (hermetic procedural fallback!).
+    let dock_albedo = load_opt_srgb_map(mut g, "target/pbr_pack/dock_albedo.png", hull_albedo)?
+    let dock_rough = load_opt_gray_map(mut g, "target/pbr_pack/dock_roughness.png", hull_rough)?
+    let dock_normal = load_opt_normal_map(mut g, "target/pbr_pack/dock_normal.png", hull_normal)?
+    let dock_ao = load_opt_gray_map(mut g, "target/pbr_pack/dock_ao.png", hull_ao)?
+
+    let crate_albedo = load_opt_srgb_map(mut g, "target/pbr_pack/crate_albedo.png", hull_albedo)?
+    let crate_rough = load_opt_gray_map(mut g, "target/pbr_pack/crate_roughness.png", hull_rough)?
+    let crate_normal = load_opt_normal_map(mut g, "target/pbr_pack/crate_normal.png", hull_normal)?
+    let crate_ao = load_opt_gray_map(mut g, "target/pbr_pack/crate_ao.png", hull_ao)?
+
+    let has_terminal_pbr = std.sys.Fs.exists("target/pbr_pack/terminal_emissive.png") ?? false
+    let terminal_emissive = load_opt_srgb_map(mut g, "target/pbr_pack/terminal_emissive.png", station_windows)?
+    let terminal_normal = load_opt_normal_map(mut g, "target/pbr_pack/terminal_normal.png", hull_normal)?
+    let terminal_rough = load_opt_gray_map(mut g, "target/pbr_pack/terminal_roughness.png", hull_rough)?
+    let terminal_ao = load_opt_gray_map(mut g, "target/pbr_pack/terminal_ao.png", hull_ao)?
+
     StationAssets {
         hull_albedo, hull_rough, hull_normal, hull_ao, hull_height
+        dock_albedo, dock_rough, dock_normal, dock_ao
+        crate_albedo, crate_rough, crate_normal, crate_ao
+        terminal_emissive, terminal_normal, terminal_rough, terminal_ao, has_terminal_pbr
         deck_albedo, deck_rough, deck_normal
         station_windows, planet_albedo, planet_rough, planet_normal, starfield_hdr
         hangar_deck: g.add(build_hangar_deck())
@@ -591,7 +668,6 @@ priv fn build_station_assets(mut g: bloodshot.Geometry3D) -> StationAssets fails
         hangar_trusses: g.add(build_hangar_trusses())
         hangar_pad_amber: g.add(build_hangar_pad_amber())
         hangar_runway_cyan: g.add(build_hangar_runway_cyan())
-        hangar_beacons_magenta: g.add(build_hangar_beacons_magenta())
         hangar_ceiling_fixtures: g.add(build_hangar_ceiling_fixtures())
         hangar_door_stbd: g.add(build_hangar_door_leaf(1.0))
         hangar_door_port: g.add(build_hangar_door_leaf(-1.0))
@@ -628,42 +704,36 @@ priv fn emit_environment(mut s: bloodshot.Scene3D, assets: StationAssets, t_film
     // Shot 5 (Cockpit Intercut: FTL Jump Initiation) happens in open space outside the station.
     if shot == 5u8 { return }
 
-    // Calibrated anti-boiling hangar deck (`metallic: 0.36`, `specular_aa: 0.85`, softer normal).
+    // Calibrated anti-boiling hangar deck + full-bleed ComfyUI space-dock PBR walls & doors!
     let deck_mat = bloodshot.Material3D {
-        albedo: vec(1.0, 1.0, 1.0), metallic: 0.36, roughness: 0.92
-        specular_aa: 0.85
+        albedo: vec(1.0, 1.0, 1.0), metallic: 0.34, roughness: 0.92
+        specular_aa: 0.88
         albedo_map: assets.deck_albedo, roughness_map: assets.deck_rough
         normal_map: assets.deck_normal, normal_strength: 0.44, uv_scale: 1.0
     }
     let wall_mat = bloodshot.Material3D {
-        albedo: vec(0.28, 0.31, 0.36), metallic: 0.50, roughness: 0.88
-        specular_aa: 0.80
-        albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
-        normal_map: assets.hull_normal, normal_strength: 0.55, uv_scale: 0.65
+        albedo: vec(0.68, 0.72, 0.78), metallic: 0.48, roughness: 0.86
+        specular_aa: 0.85
+        albedo_map: assets.dock_albedo, roughness_map: assets.dock_rough
+        normal_map: assets.dock_normal, normal_strength: 0.78
+        ao_map: assets.dock_ao, ao_strength: 0.85, uv_scale: 0.36
     }
     let truss_mat = bloodshot.Material3D {
-        albedo: vec(0.10, 0.11, 0.14), metallic: 0.72, roughness: 0.48
-        specular_aa: 0.75
+        albedo: vec(0.10, 0.11, 0.14), metallic: 0.70, roughness: 0.52
+        specular_aa: 0.80
     }
-    // Moderate clean emissive intensities keep decorative strips bright under AgX bloom
-    // without injecting sparse high-variance fireflies into shadow bounces!
+    // Restrained purposeful emissive strips (zero magenta strobe clutter, minimal path-tracer fireflies!).
     let pad_amber_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-        emission: vec(4.2, 2.0, 0.25)
+        emission: vec(1.4, 0.68, 0.10)
     }
     let runway_cyan_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-        emission: vec(0.32, 3.8, 5.2)
-    }
-    // Attack red-alert strobe intensifies as the hangar launches under attack!
-    let alert_pulse = 0.55 + 0.45 * std.f32.sin(t_film * 6.8)
-    let magenta_mat = bloodshot.Material3D {
-        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-        emission: vec(6.2 * alert_pulse, 0.55 * alert_pulse, 2.6 * alert_pulse)
+        emission: vec(0.12, 1.35, 1.95)
     }
     let ceiling_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-        emission: vec(6.5, 7.2, 8.2)
+        emission: vec(3.8, 4.3, 5.0)
     }
 
     s.instance(assets.hangar_deck, id, deck_mat)
@@ -671,7 +741,6 @@ priv fn emit_environment(mut s: bloodshot.Scene3D, assets: StationAssets, t_film
     s.instance(assets.hangar_trusses, id, truss_mat)
     s.instance(assets.hangar_pad_amber, id, pad_amber_mat)
     s.instance(assets.hangar_runway_cyan, id, runway_cyan_mat)
-    s.instance(assets.hangar_beacons_magenta, id, magenta_mat)
     s.instance(assets.hangar_ceiling_fixtures, id, ceiling_mat)
 
     // Twin heavy armored blast doors sliding slowly apart along +-X during startup & liftoff!
@@ -681,15 +750,16 @@ priv fn emit_environment(mut s: bloodshot.Scene3D, assets: StationAssets, t_film
         let slide0 = d_open * 14.35
         let slide1 = d_close * 14.35
         let door_mat = bloodshot.Material3D {
-            albedo: vec(0.18, 0.21, 0.25), metallic: 0.72, roughness: 0.62
-            specular_aa: 0.80
-            albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
-            normal_map: assets.hull_normal, normal_strength: 0.65, uv_scale: 0.35
+            albedo: vec(0.58, 0.62, 0.68), metallic: 0.66, roughness: 0.66
+            specular_aa: 0.85
+            albedo_map: assets.dock_albedo, roughness_map: assets.dock_rough
+            normal_map: assets.dock_normal, normal_strength: 0.75
+            ao_map: assets.dock_ao, ao_strength: 0.80, uv_scale: 0.25
         }
-        let warn_pulse = 0.50 + 0.50 * std.f32.sin(t_film * 8.0)
+        let warn_pulse = 0.55 + 0.45 * std.f32.sin(t_film * 8.0)
         let warn_mat = bloodshot.Material3D {
             albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-            emission: vec(6.5 * warn_pulse, 2.8 * warn_pulse, 0.25 * warn_pulse)
+            emission: vec(3.2 * warn_pulse, 1.4 * warn_pulse, 0.14 * warn_pulse)
         }
         // Starboard leaf (+X), sliding smoothly outward toward +X.
         let r0 = bloodshot.Transform3D.at(vec(slide0, 0.0, 0.0))

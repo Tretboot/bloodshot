@@ -1,0 +1,259 @@
+/// Catastrophic Zero-G Battleship Breakup (`RigidWorld` / `RigidTrack`) for Shot 4 (`24.0..30.4 s`):
+/// A massive CPC Heavy Cruiser takes a reactor-core broadside hit at `t = 25.35 s` and fractures
+/// physically in zero-G into two colossal tumbling hull halves + 6 spinning armor slabs & mast towers,
+/// flanked by incandescent plasma-core explosions and glowing debris!
+namespace bloodshot.intro
+
+priv const CRUISER_BREAK_S: f32 = 25.35
+priv const CRUISER_ORIGIN: bloodshot.V3 = bloodshot.V3 { x: 26.0, y: 20.5, z: 96.0 }
+priv const CRUISER_CHUNK_COUNT: u32 = 8u32
+
+priv struct CruiserBreakAssets {
+    priv bow_hull: bloodshot.MeshId
+    priv bow_crimson: bloodshot.MeshId
+    priv aft_hull: bloodshot.MeshId
+    priv aft_engines: bloodshot.MeshId
+    priv fracture_glow: bloodshot.MeshId
+    priv armor_slab: bloodshot.MeshId
+    priv antenna_mast: bloodshot.MeshId
+    priv track: bloodshot.RigidTrack
+}
+
+priv fn build_cruiser_bow_hull() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Armored forward hammerhead section (`18 m` long) with beveled prow & gun sponsons!
+    m.push_beveled_aabb(vec(-4.6, -2.6, -1.5), vec(4.6, 2.8, 16.5), 0.35, 1)
+    m.push_beveled_aabb(vec(-6.4, -1.8, 2.5), vec(6.4, 1.8, 11.5), 0.28, 1)
+    m.push_beveled_aabb(vec(-2.4, 2.8, 0.5), vec(2.4, 5.4, 6.8), 0.22, 1)
+    m.push_beveled_aabb(vec(-3.6, 5.0, 1.8), vec(3.6, 6.2, 5.2), 0.16, 1)
+    m
+}
+
+priv fn build_cruiser_bow_crimson() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-4.72, -1.0, 7.2), vec(4.72, 1.2, 12.2), 0.08, 1)
+    m.push_beveled_aabb(vec(-6.52, -0.7, 4.4), vec(6.52, 0.7, 8.8), 0.06, 1)
+    m
+}
+
+priv fn build_cruiser_aft_hull() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Heavy stern propulsion & reactor spine (`18 m` long) with twin outboard thruster nacelles!
+    m.push_beveled_aabb(vec(-4.8, -2.8, -16.5), vec(4.8, 2.9, 1.5), 0.35, 1)
+    m.push_beveled_aabb(vec(-7.2, -2.2, -15.5), vec(-4.6, 2.2, -4.0), 0.24, 1)
+    m.push_beveled_aabb(vec(4.6, -2.2, -15.5), vec(7.2, 2.2, -4.0), 0.24, 1)
+    m.push_beveled_aabb(vec(-2.6, 2.9, -12.0), vec(2.6, 4.8, -2.0), 0.20, 1)
+    m
+}
+
+priv fn build_cruiser_aft_engines() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let xs = [-5.9f32, -2.2f32, 2.2f32, 5.9f32]
+    for ex in xs {
+        m.push_tube(vec(ex, 0.0, -16.6), vec(ex, 0.0, -17.3), bloodshot.TubeOptions { r0: 1.45, r1: 1.10, segments: 14, cap: true })
+    }
+    m
+}
+
+priv fn build_fracture_glow() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Molten white-orange ruptured reactor cross-section glowing along the jagged mid-hull split!
+    m.push_beveled_aabb(vec(-3.8, -1.9, -0.45), vec(3.8, 1.9, 0.45), 0.14, 1)
+    m.push_beveled_aabb(vec(-2.2, -2.4, -0.60), vec(2.4, 2.2, 0.60), 0.12, 1)
+    m
+}
+
+priv fn build_cruiser_slab() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-2.6, -0.35, -1.9), vec(2.6, 0.35, 1.9), 0.08, 1)
+    m
+}
+
+priv fn build_cruiser_mast() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(vec(0.0, -3.2, 0.0), vec(0.0, 3.2, 0.0), bloodshot.TubeOptions { r0: 0.38, r1: 0.16, segments: 10, cap: true })
+    m.push_beveled_aabb(vec(-1.8, 1.0, -0.25), vec(1.8, 1.4, 0.25), 0.04, 1)
+    m
+}
+
+/// Pre-bakes a deterministic zero-G 3D `RigidTrack` (`6.0 s @ 60 Hz`) for the fracturing warship:
+///   Body 0 = Fore Bow Half (pitches up-left & rolls as reactor blast splits spine)
+///   Body 1 = Aft Engine Half (twists down-right with trailing propulsion torque)
+///   Bodies 2..7 = 6 spinning armor hull slabs & ruptured sensor masts ejected radially!
+priv fn bake_cruiser_breakup_track() -> bloodshot.RigidTrack {
+    let w = bloodshot.RigidWorld.new(bloodshot.RigidConfig {
+        gravity: vec(0.0, 0.0, 0.0)
+        substep_hz: 120u32
+        ..bloodshot.RigidConfig {}
+    })
+    let base_rot = bloodshot.RigidQuat.from_axis_angle(vec(0.0, 1.0, 0.0), 2.38)
+        .mul(bloodshot.RigidQuat.from_axis_angle(vec(0.0, 0.0, 1.0), -0.14))
+
+    // Body 0: Bow Half (initially joined at +Z local)
+    let _ = w.push_body(bloodshot.BodySpec {
+        position: base_rot.rotate(vec(0.0, 0.0, 1.8))
+        rotation: base_rot
+        velocity: base_rot.rotate(vec(-1.8, 2.4, 5.2))
+        angular_velocity: vec(0.32, 0.24, -0.42)
+        mass: 4200.0
+        linear_damping: 0.01
+        angular_damping: 0.01
+        colliders: [bloodshot.RigidCollider { shape: .Obb { half: vec(4.6, 2.6, 8.2) }, surface: .Steel }]
+    })
+    // Body 1: Aft Engine Half (initially joined at -Z local)
+    let _ = w.push_body(bloodshot.BodySpec {
+        position: base_rot.rotate(vec(0.0, 0.0, -1.8))
+        rotation: base_rot
+        velocity: base_rot.rotate(vec(2.4, -2.8, -4.6))
+        angular_velocity: vec(-0.38, -0.26, 0.34)
+        mass: 4600.0
+        linear_damping: 0.01
+        angular_damping: 0.01
+        colliders: [bloodshot.RigidCollider { shape: .Obb { half: vec(4.8, 2.8, 8.2) }, surface: .Steel }]
+    })
+
+    // Bodies 2..7: 6 outward-blasted armor plates & sheared antenna towers
+    let c_pos = [
+        vec(5.8, 3.2, 1.0), vec(-6.2, 2.4, -1.2), vec(4.4, -3.5, 2.6),
+        vec(-5.0, -2.8, -2.4), vec(1.5, 5.6, 0.4), vec(-2.2, -4.6, 1.5),
+    ]
+    let c_vel = [
+        vec(9.5, 6.4, 2.8), vec(-10.2, 5.2, -3.4), vec(8.2, -7.4, 4.2),
+        vec(-8.8, -6.2, -4.8), vec(3.4, 11.4, 1.2), vec(-4.6, -9.8, 3.6),
+    ]
+    let c_omg = [
+        vec(1.8, -1.2, 2.4), vec(-2.2, 1.5, -1.8), vec(1.4, 2.2, -2.6),
+        vec(-1.9, -1.8, 2.1), vec(2.6, 0.9, -1.7), vec(-1.5, 2.4, 1.9),
+    ]
+    for i in 0u64..6u64 {
+        let _ = w.push_body(bloodshot.BodySpec {
+            position: base_rot.rotate(c_pos[i])
+            rotation: base_rot
+            velocity: base_rot.rotate(c_vel[i])
+            angular_velocity: c_omg[i]
+            mass: 180.0
+            linear_damping: 0.005
+            angular_damping: 0.005
+            colliders: [bloodshot.RigidCollider { shape: .Obb { half: vec(2.2, 0.4, 1.6) }, surface: .Steel }]
+        })
+    }
+    w.bake(6.0, 60u32)
+}
+
+priv fn register_cruiser_breakup(mut g: bloodshot.Geometry3D) -> CruiserBreakAssets {
+    CruiserBreakAssets {
+        bow_hull: g.add(build_cruiser_bow_hull())
+        bow_crimson: g.add(build_cruiser_bow_crimson())
+        aft_hull: g.add(build_cruiser_aft_hull())
+        aft_engines: g.add(build_cruiser_aft_engines())
+        fracture_glow: g.add(build_fracture_glow())
+        armor_slab: g.add(build_cruiser_slab())
+        antenna_mast: g.add(build_cruiser_mast())
+        track: bake_cruiser_breakup_track()
+    }
+}
+
+/// Emits the physically splitting CPC Battleship in Shot 4 (`24.0..30.4 s`): intact cruise drift
+/// before `CRUISER_BREAK_S`, then full zero-G `RigidTrack` fracture + expanding reactor plasma fireball!
+priv fn emit_cruiser_breakup(
+    mut s: bloodshot.Scene3D,
+    cb: CruiserBreakAssets,
+    station: StationAssets,
+    t_film: f32,
+    shutter_s: f32,
+) {
+    let dt = t_film - 24.00
+    let drift0 = CRUISER_ORIGIN.add(vec(-1.8 * dt, -0.35 * dt, -3.6 * dt))
+    let drift1 = CRUISER_ORIGIN.add(vec(-1.8 * (dt + shutter_s), -0.35 * (dt + shutter_s), -3.6 * (dt + shutter_s)))
+
+    let hull_mat = bloodshot.Material3D {
+        albedo: vec(0.46, 0.50, 0.56), metallic: 0.72, roughness: 0.52, specular_aa: 0.80
+        albedo_map: station.hull_albedo, roughness_map: station.hull_rough
+        normal_map: station.hull_normal, normal_strength: 0.85
+        ao_map: station.hull_ao, ao_strength: 0.85, uv_scale: 0.35
+    }
+    let crimson_mat = bloodshot.Material3D {
+        albedo: bloodshot.V3.srgb(198u8, 34u8, 54u8), metallic: 0.25, roughness: 0.38
+        clearcoat: 0.24, coat_roughness: 0.20, specular_aa: 0.75
+    }
+    let eng_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(22.0, 9.2, 2.2)
+    }
+
+    let break_t = t_film - CRUISER_BREAK_S
+    let sim_t0 = std.num.max<f32>(0.0, break_t)
+    let sim_t1 = std.num.max<f32>(0.0, break_t + shutter_s)
+
+    let bow_sh = cb.track.sample_shutter(0u32, sim_t0, sim_t1)
+    let bow_xf0 = bow_sh.open.rotation.to_transform(drift0.add(bow_sh.open.position))
+    let bow_xf1 = bow_sh.close.rotation.to_transform(drift1.add(bow_sh.close.position))
+    emit_ship_part(mut s, cb.bow_hull, bow_xf0, bow_xf1, hull_mat.clone(), "CPC_Cruiser_BowHalf")
+    emit_ship_part(mut s, cb.bow_crimson, bow_xf0, bow_xf1, crimson_mat.clone(), "CPC_Cruiser_BowCrimson")
+
+    let aft_sh = cb.track.sample_shutter(1u32, sim_t0, sim_t1)
+    let aft_xf0 = aft_sh.open.rotation.to_transform(drift0.add(aft_sh.open.position))
+    let aft_xf1 = aft_sh.close.rotation.to_transform(drift1.add(aft_sh.close.position))
+    emit_ship_part(mut s, cb.aft_hull, aft_xf0, aft_xf1, hull_mat.clone(), "CPC_Cruiser_AftHalf")
+    emit_ship_part(mut s, cb.aft_engines, aft_xf0, aft_xf1, eng_mat, "CPC_Cruiser_AftEngines")
+
+    if break_t <= 0.0 { return }
+
+    // Glowing molten fracture bulkheads exposed on both separating halves!
+    let cool = std.f32.exp(-break_t * 0.28)
+    let melt_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(34.0 * cool, 13.5 * cool, 2.8 * cool)
+    }
+    let f_bow0 = bow_xf0.compose(bloodshot.Transform3D.at(vec(0.0, 0.0, -1.6)))
+    let f_bow1 = bow_xf1.compose(bloodshot.Transform3D.at(vec(0.0, 0.0, -1.6)))
+    let f_aft0 = aft_xf0.compose(bloodshot.Transform3D.at(vec(0.0, 0.0, 1.6)))
+    let f_aft1 = aft_xf1.compose(bloodshot.Transform3D.at(vec(0.0, 0.0, 1.6)))
+    emit_ship_part(mut s, cb.fracture_glow, f_bow0, f_bow1, melt_mat.clone(), "CPC_Cruiser_FractureBow")
+    emit_ship_part(mut s, cb.fracture_glow, f_aft0, f_aft1, melt_mat, "CPC_Cruiser_FractureAft")
+
+    // 6 spinning armor slabs & sheared sensor masts flying radially from the rupture!
+    for bi in 2u32..CRUISER_CHUNK_COUNT {
+        let ch = cb.track.sample_shutter(bi, sim_t0, sim_t1)
+        let cx0 = ch.open.rotation.to_transform(drift0.add(ch.open.position))
+        let cx1 = ch.close.rotation.to_transform(drift1.add(ch.close.position))
+        let mesh = if (bi % 3u32) == 0u32 { cb.antenna_mast } else { cb.armor_slab }
+        let mat = if bi == 2u32 { crimson_mat.clone() } else { hull_mat.clone() }
+        emit_ship_part(mut s, mesh, cx0, cx1, mat, "CPC_Cruiser_Debris_${bi}")
+    }
+
+    // Catastrophic expanding plasma reactor explosion + shockwave plumes bridging the split gap!
+    let u = ui.clamp01(break_t / 4.2)
+    let heat = (1.0 - u) * (1.0 - u)
+    let rad = 3.2 + 12.5 * bloodshot.ease_at(bloodshot.Ease.ExpoOut, u)
+    let panel = station.light_panel
+
+    if heat > 0.04 {
+        let core_r = rad * 0.58
+        s.mist(panel, bloodshot.Transform3D.at(drift0).scaled(core_r * 1.25, core_r * 0.90, core_r * 1.15), bloodshot.Mist3D {
+            extinction: vec(0.32 * heat, 0.24 * heat, 0.16 * heat)
+            source: vec(62.0 * heat, 28.0 * heat, 7.5 * heat)
+            roll: t_film * 4.5, folds: 0.96, seed: 7101u64
+        })
+        // Two secondary asymmetric fireball lobes tearing out along the fracture plane
+        let lobe_a = drift0.add(vec(rad * 0.45, rad * 0.22, -rad * 0.20))
+        let lobe_b = drift0.add(vec(-rad * 0.42, -rad * 0.26, rad * 0.28))
+        let smoke = 0.34 * (1.0 - 0.50 * u)
+        s.mist(panel, bloodshot.Transform3D.at(lobe_a).scaled(rad * 0.95, rad * 0.65, rad * 0.85), bloodshot.Mist3D {
+            extinction: vec(smoke, smoke * 0.85, smoke * 0.72)
+            source: vec(22.0 * heat, 6.8 * heat, 1.1 * heat)
+            roll: -t_film * 3.8, folds: 0.92, seed: 7127u64
+        })
+        s.mist(panel, bloodshot.Transform3D.at(lobe_b).scaled(rad * 0.82, rad * 0.98, rad * 0.76), bloodshot.Mist3D {
+            extinction: vec(smoke, smoke * 0.85, smoke * 0.72)
+            source: vec(18.0 * heat, 5.2 * heat, 0.85 * heat)
+            roll: t_film * 4.1, folds: 0.94, seed: 7151u64
+        })
+        // Blazing reactor explosion light illuminating Regulus & neighboring warships!
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: drift0
+            intensity: vec(1850.0 * heat, 680.0 * heat, 145.0 * heat)
+            softening2: 6.0, radius: 2.2, scatter: 0.0
+        })
+    }
+}

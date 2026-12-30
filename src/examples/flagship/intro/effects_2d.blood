@@ -253,11 +253,106 @@ priv fn scifi_box(pt: f32, face: u8) -> bloodshot.TypeBox {
     bloodshot.TypeBox.from_metrics(pt, face, fm)
 }
 
-/// Director's Cut Sci-Fi Title Sequence (`0.000..4.200 s`):
-///   1. `0.32..1.74 s`: Centered `TRETBOOT PRÄSENTIERT` opener in angular `ChakraPetch-Bold`
-///      + `ShareTechMono` studio rail with smooth cinema fade-out before the main title.
-///   2. `1.82..4.20 s`: Bold `FREEPORT VECTOR` angular Sci-Fi display title with cyan/magenta
-///      chromatic split, anamorphic flare, `KESTREL RIM // CPC BLOCKADE RUN`, and Captain Nova card.
+/// Subtle 64k-Demoscene / Wing Commander III tactical perspective vector horizon grid
+/// scrolling smoothly beneath deep space during the title opener (`< 48` clean quads).
+priv fn draw_tactical_vector_grid(mut stage: bloodshot.Stage, t_ns: u64, alpha: f32) {
+    if alpha < 0.02 { return }
+    let cv = stage.canvas
+    let sx = cv.w / 960.0
+    let sy = cv.h / 540.0
+    let t_s = t_ns.to_f32() / 1_000_000_000.0
+    let horiz_y = cv.y + 392.0 * sy
+    let bot_y = cv.y + cv.h
+    let cx = cv.x + cv.w * 0.5
+
+    // Subtle horizon glow band
+    stage.fill_quad_gradient(
+        [
+            ui.canvas.Pt.new(cv.x, horiz_y - 14.0 * sy)
+            ui.canvas.Pt.new(cv.x + cv.w, horiz_y - 14.0 * sy)
+            ui.canvas.Pt.new(cv.x + cv.w, horiz_y + 18.0 * sy)
+            ui.canvas.Pt.new(cv.x, horiz_y + 18.0 * sy)
+        ],
+        [
+            ui.Color.srgb(32u8, 185u8, 255u8, 0.0)
+            ui.Color.srgb(32u8, 185u8, 255u8, 0.0)
+            ui.Color.srgb(32u8, 185u8, 255u8, 0.14 * alpha)
+            ui.Color.srgb(32u8, 185u8, 255u8, 0.14 * alpha)
+        ],
+        1.0,
+    )
+
+    // 7 scrolling horizontal perspective latitude lines
+    let scroll = bloodshot.fract01(t_s * 0.55)
+    for i in 0u32..7u32 {
+        let u = (i.to_f32() + scroll) / 7.0
+        let depth = u * u
+        let y = horiz_y + (bot_y - horiz_y) * depth
+        let line_a = (0.06 + 0.24 * depth) * alpha
+        fill_rect_solid(mut stage, cv.x, y, cv.w, std.num.max<f32>(1.0, 1.3 * sy), ui.Color.srgb(56u8, 215u8, 255u8, line_a))
+    }
+
+    // 9 vanishing-point perspective meridian rays radiating forward from the horizon
+    for k in -4i32..5i32 {
+        let kf = k.to_f32()
+        let x_top = cx + kf * 54.0 * sx
+        let x_bot = cx + kf * 215.0 * sx
+        let tw = 1.2 * sx
+        let bw = 2.0 * sx
+        let col_t = ui.Color.srgb(56u8, 215u8, 255u8, 0.04 * alpha)
+        let col_b = ui.Color.srgb(56u8, 215u8, 255u8, 0.24 * alpha)
+        stage.fill_quad_gradient(
+            [
+                ui.canvas.Pt.new(x_top - tw * 0.5, horiz_y)
+                ui.canvas.Pt.new(x_top + tw * 0.5, horiz_y)
+                ui.canvas.Pt.new(x_bot + bw * 0.5, bot_y)
+                ui.canvas.Pt.new(x_bot - bw * 0.5, bot_y)
+            ],
+            [col_t, col_t, col_b, col_b],
+            1.0,
+        )
+    }
+}
+
+/// Flanking angular Wing Commander III / IV metallic chevron emblem framing the title logo.
+priv fn draw_chrome_title_emblem(mut stage: bloodshot.Stage, cx: f32, cy: f32, sx: f32, sy: f32, u: f32) {
+    if u < 0.02 { return }
+    let spread = (275.0 + 35.0 * (1.0 - u)) * sx
+    let c_cyan = ui.Color.srgb(56u8, 232u8, 255u8, 0.85 * u)
+    let c_amb = ui.Color.srgb(240u8, 168u8, 42u8, 0.85 * u)
+    let c_fade = ui.Color.srgb(56u8, 232u8, 255u8, 0.0)
+    for side in [-1.0f32, 1.0f32] {
+        let x_in = cx + side * spread
+        let x_out = cx + side * (spread + 115.0 * sx * u)
+        // Upper swept metallic chevron blade
+        stage.fill_quad_gradient(
+            [
+                ui.canvas.Pt.new(x_in, cy - 52.0 * sy)
+                ui.canvas.Pt.new(x_out, cy - 34.0 * sy)
+                ui.canvas.Pt.new(x_out - side * 14.0 * sx, cy - 26.0 * sy)
+                ui.canvas.Pt.new(x_in - side * 8.0 * sx, cy - 44.0 * sy)
+            ],
+            [c_cyan, c_fade, c_fade, c_cyan],
+            1.0,
+        )
+        // Lower amber interceptor wing bar
+        stage.fill_quad_gradient(
+            [
+                ui.canvas.Pt.new(x_in, cy + 44.0 * sy)
+                ui.canvas.Pt.new(x_out - side * 18.0 * sx, cy + 28.0 * sy)
+                ui.canvas.Pt.new(x_out - side * 28.0 * sx, cy + 35.0 * sy)
+                ui.canvas.Pt.new(x_in - side * 8.0 * sx, cy + 51.0 * sy)
+            ],
+            [c_amb, c_fade, c_fade, c_amb],
+            1.0,
+        )
+    }
+}
+
+/// Director's Cut Wing Commander III/IV + 64k-Demo Sci-Fi Title Sequence (`0.000..6.000 s`):
+///   1. `0.25..1.94 s`: Centered `TRETBOOT PRÄSENTIERT` opener with vector horizon & chrome flare.
+///   2. `1.94..6.00 s`: Extruded metallic-chrome `FREEPORT VECTOR` emblem title, tactical vector
+///      grid, animated sheen sweep, and Wing Commander mission briefing taglines!
 priv fn draw_title_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     let cv = stage.canvas
     let sx = cv.w / 960.0
@@ -265,14 +360,15 @@ priv fn draw_title_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bl
 
     fill_canvas_quad(
         mut stage,
-        ui.Color.srgb(7u8, 10u8, 22u8, 1.0),
-        ui.Color.srgb(5u8, 7u8, 16u8, 1.0),
-        ui.Color.srgb(20u8, 9u8, 26u8, 1.0),
-        ui.Color.srgb(8u8, 9u8, 20u8, 1.0),
+        ui.Color.srgb(5u8, 9u8, 22u8, 1.0),
+        ui.Color.srgb(4u8, 7u8, 16u8, 1.0),
+        ui.Color.srgb(18u8, 8u8, 24u8, 1.0),
+        ui.Color.srgb(6u8, 9u8, 19u8, 1.0),
         1.0,
     )
 
     draw_starfield(mut stage, t_ns)
+    draw_tactical_vector_grid(mut stage, t_ns, 0.92)
     let drift_p = (t_ns.to_f32() / 1_000_000_000.0) * 1.8
     draw_crescent_planet(mut stage, cv.x + cv.w - 118.0 * sx - drift_p, cv.y + 92.0 * sy, 74.0 * sy)
 
@@ -281,8 +377,8 @@ priv fn draw_title_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bl
         let fade_out = 1.0 - ui.clamp01(ms_since(t_ns, 1540) / 360.0)
         if fade_out > 0.004 {
             let p_in = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01(ms_since(t_ns, BEAT_PRESENTS_MS) / 360.0))
-            let bar_w = 420.0 * sx * p_in
-            let bar_a = 0.85 * fade_out * p_in
+            let bar_w = 460.0 * sx * p_in
+            let bar_a = 0.90 * fade_out * p_in
             if bar_w > 2.0 {
                 let bx = cv.x + 480.0 * sx - bar_w * 0.5
                 let by = cv.y + 298.0 * sy
@@ -296,15 +392,15 @@ priv fn draw_title_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bl
                     [
                         ui.Color.srgb(56u8, 232u8, 255u8, 0.0)
                         ui.Color.srgb(56u8, 232u8, 255u8, bar_a)
-                        ui.Color.srgb(230u8, 57u8, 86u8, bar_a)
-                        ui.Color.srgb(230u8, 57u8, 86u8, 0.0)
+                        ui.Color.srgb(240u8, 168u8, 42u8, bar_a)
+                        ui.Color.srgb(240u8, 168u8, 42u8, 0.0)
                     ],
                     1.0,
                 )
             }
             if t_ns >= bloodshot.ms(BEAT_PRESENTS_MS + 120) {
                 let fd = (1.0 - ui.clamp01(ms_since(t_ns, BEAT_PRESENTS_MS + 120) / 520.0)) * fade_out
-                draw_flare(mut stage, cv.x + 480.0 * sx, cv.y + 300.0 * sy, 680.0 * sx, fd * fd * 0.72)
+                draw_flare(mut stage, cv.x + 480.0 * sx, cv.y + 300.0 * sy, 720.0 * sx, fd * fd * 0.78)
             }
 
             let pres_tb = scifi_box(42.0 * sy, FACE_SCIFI_BOLD)
@@ -313,7 +409,7 @@ priv fn draw_title_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bl
                 align_x: .Center(480.0 * sx)
                 align_y: .CapCenter(262.0 * sy)
                 type_box: pres_tb
-                ink: ui.Color.srgb(238u8, 244u8, 255u8, fade_out)
+                ink: ui.Color.srgb(238u8, 246u8, 255u8, fade_out)
                 reveal: .KerningSnap {
                     at_ns: bloodshot.ms(BEAT_PRESENTS_MS), dur_ns: bloodshot.ms(240), spread_em: 0.28
                     hot: ui.Color.srgb(56u8, 232u8, 255u8, fade_out)
@@ -324,81 +420,106 @@ priv fn draw_title_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bl
         return
     }
 
-    // ── Beat 2 (1.82..4.20 s): Pure Centered "FREEPORT VECTOR" Sci-Fi Title Card ───────────
-    // (Clean theatrical title over deep space — Captain Nova is saved for the 3D cockpit reveal!)
+    // ── Beat 2 (1.94..6.00 s): Extruded Metallic-Chrome "FREEPORT VECTOR" Emblem Title ─────
     let cx = 480.0 * sx
+    let emb_u = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01(ms_since(t_ns, BEAT_FREEPORT_MS) / 480.0))
+    draw_chrome_title_emblem(mut stage, cv.x + cx, cv.y + 236.0 * sy, sx, sy, emb_u)
+
+    // Subtle dark tactical plate framing behind the extruded metallic title
+    if emb_u > 0.05 {
+        let pw = 550.0 * sx * emb_u
+        let px = cv.x + cx - pw * 0.5
+        let py = cv.y + 132.0 * sy
+        let ph = 202.0 * sy
+        fill_rect_solid(mut stage, px, py, pw, ph, ui.Color.srgb(4u8, 8u8, 18u8, 0.42 * emb_u))
+        draw_corner_brackets(mut stage, px, py, pw, ph, 18.0 * sx, 0.88 * emb_u)
+    }
+
+    // Animated chrome highlight sweep gliding across the title after Vector locks in!
+    let sweep_u = ui.clamp01(ms_since(t_ns, BEAT_VECTOR_MS + 350) / 1400.0)
+    if sweep_u > 0.01 && sweep_u < 0.99 {
+        let sw_x = cv.x + cx - 280.0 * sx + 560.0 * sx * sweep_u
+        let sw_a = std.f32.sin(sweep_u * std.f32.PI) * 0.65
+        draw_flare(mut stage, sw_x, cv.y + 190.0 * sy, 320.0 * sx, sw_a)
+        draw_flare(mut stage, cv.x + cx + (cx - sw_x), cv.y + 286.0 * sy, 320.0 * sx, sw_a * 0.85)
+    }
+
     if t_ns >= bloodshot.ms(BEAT_FREEPORT_MS + 220) {
         let d = 1.0 - ui.clamp01(ms_since(t_ns, BEAT_FREEPORT_MS + 220) / 560.0)
-        draw_flare(mut stage, cv.x + cx, cv.y + 132.0 * sy, 840.0 * sx, d * d * 0.80)
+        draw_flare(mut stage, cv.x + cx, cv.y + 136.0 * sy, 860.0 * sx, d * d * 0.82)
     }
     if t_ns >= bloodshot.ms(BEAT_VECTOR_MS + 220) {
         let d = 1.0 - ui.clamp01(ms_since(t_ns, BEAT_VECTOR_MS + 220) / 760.0)
-        draw_flare(mut stage, cv.x + cx, cv.y + 366.0 * sy, 900.0 * sx, d * d * 0.74)
+        draw_flare(mut stage, cv.x + cx, cv.y + 334.0 * sy, 900.0 * sx, d * d * 0.78)
     }
 
-    let big_tb = scifi_box(88.0 * sy, FACE_SCIFI_BOLD)
-    let ink = ui.Color.srgb(242u8, 246u8, 255u8, 1.0)
+    let big_tb = scifi_box(92.0 * sy, FACE_SCIFI_BOLD)
+    let ink_top = ui.Color.srgb(245u8, 250u8, 255u8, 1.0)
+    let ink_vec = ui.Color.srgb(255u8, 232u8, 178u8, 1.0)
 
-    stage.text(mut v, "freeport-c", bloodshot.TextRevealSpec {
+    // Metallic chrome cyan/steel beveled depth layers on "FREEPORT" (WCAG-clean high contrast!)
+    stage.text(mut v, "freeport-b", bloodshot.TextRevealSpec {
         text: "FREEPORT"
-        align_x: .Center(cx - 3.6 * sx)
-        align_y: .CapCenter(202.0 * sy)
+        align_x: .Center(cx + 3.2 * sx)
+        align_y: .CapCenter(192.0 * sy + 3.2 * sy)
         type_box: big_tb
-        ink: ui.Color.srgb(56u8, 232u8, 255u8, 0.30)
-        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_FREEPORT_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(56u8, 232u8, 255u8, 0.30) }
+        ink: ui.Color.srgb(68u8, 168u8, 235u8, 0.55)
+        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_FREEPORT_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(68u8, 168u8, 235u8, 0.55) }
         t_ns
     })
-    stage.text(mut v, "freeport-m", bloodshot.TextRevealSpec {
+    stage.text(mut v, "freeport-c", bloodshot.TextRevealSpec {
         text: "FREEPORT"
-        align_x: .Center(cx + 3.6 * sx)
-        align_y: .CapCenter(202.0 * sy)
+        align_x: .Center(cx - 2.6 * sx)
+        align_y: .CapCenter(192.0 * sy - 1.5 * sy)
         type_box: big_tb
-        ink: ui.Color.srgb(230u8, 57u8, 86u8, 0.30)
-        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_FREEPORT_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(230u8, 57u8, 86u8, 0.30) }
+        ink: ui.Color.srgb(56u8, 232u8, 255u8, 0.58)
+        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_FREEPORT_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(56u8, 232u8, 255u8, 0.58) }
         t_ns
     })
     stage.text(mut v, "freeport", bloodshot.TextRevealSpec {
         text: "FREEPORT"
         align_x: .Center(cx)
-        align_y: .CapCenter(202.0 * sy)
+        align_y: .CapCenter(192.0 * sy)
         type_box: big_tb
-        ink
+        ink: ink_top
         reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_FREEPORT_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(56u8, 232u8, 255u8, 1.0) }
         t_ns
     })
 
-    stage.text(mut v, "vector-c", bloodshot.TextRevealSpec {
+    // Metallic amber/crimson beveled depth layers on "VECTOR" (WCAG-clean high contrast!)
+    stage.text(mut v, "vector-b", bloodshot.TextRevealSpec {
         text: "VECTOR"
-        align_x: .Center(cx - 3.6 * sx)
-        align_y: .CapCenter(296.0 * sy)
+        align_x: .Center(cx - 2.6 * sx)
+        align_y: .CapCenter(282.0 * sy - 1.5 * sy)
         type_box: big_tb
-        ink: ui.Color.srgb(56u8, 232u8, 255u8, 0.30)
-        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_VECTOR_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(56u8, 232u8, 255u8, 0.30) }
+        ink: ui.Color.srgb(56u8, 232u8, 255u8, 0.45)
+        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_VECTOR_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(56u8, 232u8, 255u8, 0.45) }
         t_ns
     })
     stage.text(mut v, "vector-m", bloodshot.TextRevealSpec {
         text: "VECTOR"
-        align_x: .Center(cx + 3.6 * sx)
-        align_y: .CapCenter(296.0 * sy)
+        align_x: .Center(cx + 3.2 * sx)
+        align_y: .CapCenter(282.0 * sy + 3.0 * sy)
         type_box: big_tb
-        ink: ui.Color.srgb(230u8, 57u8, 86u8, 0.30)
-        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_VECTOR_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(230u8, 57u8, 86u8, 0.30) }
+        ink: ui.Color.srgb(245u8, 158u8, 48u8, 0.65)
+        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_VECTOR_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(230u8, 57u8, 86u8, 0.65) }
         t_ns
     })
     stage.text(mut v, "vector", bloodshot.TextRevealSpec {
         text: "VECTOR"
         align_x: .Center(cx)
-        align_y: .CapCenter(296.0 * sy)
+        align_y: .CapCenter(282.0 * sy)
         type_box: big_tb
-        ink
-        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_VECTOR_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(230u8, 57u8, 86u8, 1.0) }
+        ink: ink_vec
+        reveal: .KerningSnap { at_ns: bloodshot.ms(BEAT_VECTOR_MS), dur_ns: bloodshot.ms(220), spread_em: 0.24, hot: ui.Color.srgb(240u8, 168u8, 42u8, 1.0) }
         t_ns
     })
 
-    let bar_u = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01(ms_since(t_ns, BEAT_VECTOR_MS + 180) / 240.0))
+    // Wing Commander III / IV tactical mission tagline bar
+    let bar_u = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01(ms_since(t_ns, BEAT_VECTOR_MS + 180) / 260.0))
     if bar_u > 0.01 {
-        let by = cv.y + 356.0 * sy
-        let bw = 460.0 * sx * bar_u
+        let by = cv.y + 344.0 * sy
+        let bw = 510.0 * sx * bar_u
         let bx = cv.x + cx - bw * 0.5
         stage.fill_quad_gradient(
             [
@@ -410,11 +531,29 @@ priv fn draw_title_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bl
             [
                 ui.Color.srgb(56u8, 232u8, 255u8, 0.0)
                 ui.Color.srgb(56u8, 232u8, 255u8, 0.95)
-                ui.Color.srgb(230u8, 57u8, 86u8, 0.95)
-                ui.Color.srgb(230u8, 57u8, 86u8, 0.0)
+                ui.Color.srgb(240u8, 168u8, 42u8, 0.95)
+                ui.Color.srgb(240u8, 168u8, 42u8, 0.0)
             ],
             1.0,
         )
+        stage.text(mut v, "title-sub-mission", bloodshot.TextRevealSpec {
+            text: "KESTREL RIM  //  ACT I: BLOCKADE BREACH"
+            align_x: .Center(cx)
+            align_y: .CapCenter(370.0 * sy)
+            type_box: scifi_box(15.5 * sy, FACE_SCIFI_MONO)
+            ink: ui.Color.srgb(156u8, 224u8, 255u8, bar_u * 0.95)
+            reveal: .RollUp { at_ns: bloodshot.ms(BEAT_VECTOR_MS + 220), sp: bloodshot.spring_snappy(), lift_em: 0.7 }
+            t_ns
+        })
+        stage.text(mut v, "title-sub-hull", bloodshot.TextRevealSpec {
+            text: "MV REGULUS-1  ·  FREEPORT CARGO FREIGHTER"
+            align_x: .Center(cx)
+            align_y: .CapCenter(392.0 * sy)
+            type_box: scifi_box(11.5 * sy, FACE_SCIFI_MONO)
+            ink: ui.Color.srgb(232u8, 186u8, 108u8, bar_u * 0.84)
+            reveal: .RollUp { at_ns: bloodshot.ms(BEAT_VECTOR_MS + 340), sp: bloodshot.spring_smooth(), lift_em: 0.6 }
+            t_ns
+        })
     }
 }
 
@@ -459,30 +598,49 @@ priv fn draw_location_chyron(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.Vi
     })
 }
 
-/// Crisp angular Sci-Fi End Card over the re-entry plasma finale (`END_CARD_MS..FILM_DURATION_MS`).
+/// Crisp angular Wing Commander III/IV End Card over the PBR crash cargo bay (`END_CARD_MS..FILM_DURATION_MS`).
 priv fn draw_end_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
     if t_ns < bloodshot.ms(END_CARD_MS) { return }
     let cv = stage.canvas
     let sx = cv.w / 960.0
     let sy = cv.h / 540.0
 
-    let band_h = 60.0 * sy
-    let bx = cv.x + 76.0 * sx
-    let by = cv.y + 418.0 * sy
-    let bw = 516.0 * sx
+    let band_h = 78.0 * sy
+    let bx = cv.x + 58.0 * sx
+    let by = cv.y + 412.0 * sy
+    let bw = 480.0 * sx
 
-    fill_rect_solid(mut stage, bx, by, bw, band_h, ui.Color.srgb(5u8, 8u8, 16u8, 0.74))
+    fill_rect_solid(mut stage, bx, by, bw, band_h, ui.Color.srgb(5u8, 9u8, 18u8, 0.78))
+    fill_rect_solid(mut stage, bx, by, 4.0 * sx, band_h, ui.Color.srgb(56u8, 232u8, 255u8, 0.95))
     let f_u = 1.0 - ui.clamp01(ms_since(t_ns, END_CARD_MS) / 700.0)
-    draw_flare(mut stage, bx + bw * 0.5, by - 8.0 * sy, 600.0 * sx, f_u * f_u * 0.72)
+    draw_flare(mut stage, bx + bw * 0.5, by - 4.0 * sy, 560.0 * sx, f_u * f_u * 0.72)
     draw_corner_brackets(mut stage, bx, by, bw, band_h, 14.0 * sx, 0.94)
 
+    stage.text(mut v, "endcard-sh", bloodshot.TextRevealSpec {
+        text: "FREEPORT VECTOR"
+        align_x: .Left(bx + 22.0 * sx)
+        align_y: .CapCenter(by + 30.0 * sy)
+        type_box: scifi_box(32.0 * sy, FACE_SCIFI_BOLD)
+        ink: ui.Color.srgb(56u8, 232u8, 255u8, 0.52)
+        reveal: .RollUp { at_ns: bloodshot.ms(END_CARD_MS), sp: bloodshot.spring_smooth(), lift_em: 1.0 }
+        t_ns
+    })
     stage.text(mut v, "endcard", bloodshot.TextRevealSpec {
         text: "FREEPORT VECTOR"
         align_x: .Left(bx + 20.0 * sx)
-        align_y: .CapCenter(by + band_h * 0.5)
+        align_y: .CapCenter(by + 28.0 * sy)
         type_box: scifi_box(32.0 * sy, FACE_SCIFI_BOLD)
-        ink: ui.Color.srgb(242u8, 246u8, 255u8, 1.0)
+        ink: ui.Color.srgb(245u8, 250u8, 255u8, 1.0)
         reveal: .RollUp { at_ns: bloodshot.ms(END_CARD_MS), sp: bloodshot.spring_smooth(), lift_em: 1.0 }
+        t_ns
+    })
+    stage.text(mut v, "endcard-sub", bloodshot.TextRevealSpec {
+        text: "MISSION 01  //  CARGO BARRICADE"
+        align_x: .Left(bx + 20.0 * sx)
+        align_y: .CapCenter(by + 58.0 * sy)
+        type_box: scifi_box(13.5 * sy, FACE_SCIFI_MONO)
+        ink: ui.Color.srgb(240u8, 182u8, 72u8, 0.95)
+        reveal: .RollUp { at_ns: bloodshot.ms(END_CARD_MS + 180), sp: bloodshot.spring_snappy(), lift_em: 0.7 }
         t_ns
     })
 }

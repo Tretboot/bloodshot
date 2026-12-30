@@ -15,29 +15,45 @@ priv struct CockpitMeshes {
     priv hud_amber: bloodshot.MeshId
     priv pilot_card_fwd: bloodshot.MeshId
     priv pilot_card_flip: bloodshot.MeshId
-    priv hud_proj_card: bloodshot.MeshId
-    priv hud_warn_lights: bloodshot.MeshId
+    priv walk_full_card: bloodshot.MeshId
     priv wren_card: bloodshot.MeshId
     priv wren_hud_bar: bloodshot.MeshId
     priv canopy_frame_local: bloodshot.MeshId
     priv canopy_glass_local: bloodshot.MeshId
-    priv canopy_grime_local: bloodshot.MeshId
     priv nova_front_rgb: bloodshot.Map3D
     priv nova_front_a: bloodshot.Map3D
+    priv nova_front_nrm: bloodshot.Map3D
+    priv nova_alert_rgb: bloodshot.Map3D
+    priv nova_alert_a: bloodshot.Map3D
+    priv nova_alert_nrm: bloodshot.Map3D
+    priv nova_walk_rgb: bloodshot.Map3D
+    priv nova_walk_a: bloodshot.Map3D
+    priv nova_walk_nrm: bloodshot.Map3D
+    priv has_walk_full: bool
+    priv nova_btn_rgb: bloodshot.Map3D
+    priv nova_btn_a: bloodshot.Map3D
+    priv nova_btn_nrm: bloodshot.Map3D
+    priv nova_stk_rgb: bloodshot.Map3D
+    priv nova_stk_a: bloodshot.Map3D
+    priv nova_stk_nrm: bloodshot.Map3D
     priv nova_qtr_rgb: bloodshot.Map3D
     priv nova_qtr_a: bloodshot.Map3D
+    priv nova_qtr_nrm: bloodshot.Map3D
     priv nova_side_rgb: bloodshot.Map3D
     priv nova_side_a: bloodshot.Map3D
+    priv nova_side_nrm: bloodshot.Map3D
     priv nova_back_rgb: bloodshot.Map3D
     priv nova_back_a: bloodshot.Map3D
+    priv nova_back_nrm: bloodshot.Map3D
     priv tink_a_rgb: bloodshot.Map3D
     priv tink_a_a: bloodshot.Map3D
+    priv tink_a_nrm: bloodshot.Map3D
     priv tink_b_rgb: bloodshot.Map3D
     priv tink_b_a: bloodshot.Map3D
+    priv tink_b_nrm: bloodshot.Map3D
+    priv has_char_normals: bool
     priv canopy_grime_alpha: bloodshot.Map3D
     priv canopy_normal: bloodshot.Map3D
-    priv hud_scroll_alpha: bloodshot.Map3D
-    priv hud_warn_alpha: bloodshot.Map3D
 }
 
 priv const CANOPY_HINGE_X: f32 = 0.0
@@ -45,19 +61,20 @@ priv const CANOPY_HINGE_Y: f32 = 2.06
 priv const CANOPY_HINGE_Z: f32 = 0.84
 
 /// Compute the canopy opening angle (radians, 0 = sealed, >0 = pitched up around rear hinge)
-/// for Shot 2 (`16.000..20.000 s`). Opens at +0.76 rad at cut-in, lowers smoothly over
-/// `16.50..18.40 s`, and latches shut with a crisp micro-bounce right at `18.400 s`!
+/// for Shot 2 (`16.000..20.000 s`). Stays wide open (+0.78 rad) during Nova's walk-in boarding
+/// Steadicam sweep (`16.00..17.20 s`), lowers smoothly over `17.20..18.40 s`, and latches shut
+/// with a crisp micro-bounce right at `18.400 s`!
 priv fn evaluate_canopy_angle(t_film: f32) -> f32 {
     if t_film < 15.95 || t_film >= 19.95 { return 0.0 }
-    let start_s = 16.50f32
+    let start_s = 17.20f32
     let lock_s = 18.40f32
-    if t_film <= start_s { return 0.76 }
+    if t_film <= start_s { return 0.78 }
     if t_film < lock_s {
         let u = bloodshot.ease_at(
             bloodshot.Ease.Bezier { x1: 0.42, y1: 0.0, x2: 0.16, y2: 1.0 },
             ui.clamp01((t_film - start_s) / (lock_s - start_s)),
         )
-        return 0.76 * (1.0 - u)
+        return 0.78 * (1.0 - u)
     }
     let dt = t_film - lock_s
     if dt > 0.42 { return 0.0 }
@@ -84,16 +101,24 @@ priv fn load_sprite_pair(mut g: bloodshot.Geometry3D, path: str) -> (bloodshot.M
     (albedo_map, alpha_map)
 }
 
+/// Open walk-through cockpit tub with a rear companionway portal (`z = 0.86`, `x = +-0.44`)
+/// so crew can physically stand up from the pilot seat and walk straight back into the freighter
+/// cargo hold & aft loading ramp!
 priv fn build_cockpit_tub() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
-    m.push_beveled_box(vec(0.92, 0.08, 1.56), 0.02, 1, bloodshot.Transform3D.at(vec(0.0, 1.22, 1.52)))
-    m.push_beveled_box(vec(0.90, 0.62, 0.12), 0.03, 1, bloodshot.Transform3D.at(vec(0.0, 1.56, 0.86)))
+    // Continuous deck floor connecting cockpit forward to rear freighter companionway!
+    m.push_beveled_box(vec(0.96, 0.08, 1.72), 0.02, 1, bloodshot.Transform3D.at(vec(0.0, 1.22, 1.46)))
+    // Framed open rear doorway portal (left jamb, right jamb, top lintel — zero blocking wall!)
+    m.push_beveled_box(vec(0.18, 0.84, 0.14), 0.025, 1, bloodshot.Transform3D.at(vec(-0.50, 1.64, 0.86)))
+    m.push_beveled_box(vec(0.18, 0.84, 0.14), 0.025, 1, bloodshot.Transform3D.at(vec( 0.50, 1.64, 0.86)))
+    m.push_beveled_box(vec(1.16, 0.12, 0.16), 0.025, 1, bloodshot.Transform3D.at(vec( 0.00, 2.08, 0.86)))
+    // Side cockpit console bolsters & angled instrument cowling.
     m.push_beveled_box(vec(0.14, 0.34, 1.44), 0.025, 1, bloodshot.Transform3D.at(vec(-0.46, 1.42, 1.54)))
-    m.push_beveled_box(vec(0.14, 0.34, 1.44), 0.025, 1, bloodshot.Transform3D.at(vec(0.46, 1.42, 1.54)))
+    m.push_beveled_box(vec(0.14, 0.34, 1.44), 0.025, 1, bloodshot.Transform3D.at(vec( 0.46, 1.42, 1.54)))
     m.push_beveled_box(vec(0.84, 0.22, 0.44), 0.035, 2, bloodshot.Transform3D.at(vec(0.0, 1.50, 2.16)).pitch(0.18))
-    m.push_strut(vec(-0.36, 1.28, 0.94), vec(-0.36, 1.82, 0.94), 0.026, 0.026)
-    m.push_strut(vec(0.36, 1.28, 0.94), vec(0.36, 1.82, 0.94), 0.026, 0.026)
-    m.push_beveled_box(vec(0.76, 0.07, 0.10), 0.015, 1, bloodshot.Transform3D.at(vec(0.0, 1.79, 0.96)))
+    // Wide outer doorway grab-rails (clear of walking centerline & boarding camera!).
+    m.push_strut(vec(-0.42, 1.28, 0.94), vec(-0.42, 1.98, 0.94), 0.024, 0.024)
+    m.push_strut(vec( 0.42, 1.28, 0.94), vec( 0.42, 1.98, 0.94), 0.024, 0.024)
     m
 }
 
@@ -133,37 +158,13 @@ priv fn build_cockpit_hud_amber() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
     m.push_box_xform(vec(0.28, 0.024, 0.012), bloodshot.Transform3D.at(vec(0.0, 1.50, 2.05)).pitch(0.45), 1.0)
     m.push_box_xform(vec(0.06, 0.014, 0.28), bloodshot.Transform3D.at(vec(-0.37, 1.58, 1.46)), 1.0)
-    m.push_box_xform(vec(0.22, 0.018, 0.018), bloodshot.Transform3D.at(vec(0.0, 1.78, 1.02)), 1.0)
     m
 }
 
-/// Sleek recessed crimson Nav-Hub status LEDs & subtle instrument-panel indicator rings mounted
-/// flush on the cockpit side consoles & dash (zero floating midair spheres!).
-priv fn build_hud_warn_lights() -> bloodshot.Mesh3D {
+/// Rectangular HD-2D billboard card (`w x h` m, base at local `Y = 0.0`, top at `Y = h`, facing `+Z`).
+priv fn build_billboard_card_rect(w: f32, h: f32, flip_u: bool) -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
-    let led = bloodshot.Mesh3D.icosphere(0.0075, 1)
-    // Flush recessed console warning LEDs along port & starboard side dashes and center console.
-    let pts = [
-        vec(-0.37, 1.59, 1.82), vec(-0.37, 1.59, 1.72), vec(-0.37, 1.59, 1.62), vec(-0.37, 1.59, 1.52)
-        vec( 0.37, 1.59, 1.82), vec( 0.37, 1.59, 1.72), vec( 0.37, 1.59, 1.62), vec( 0.37, 1.59, 1.52)
-        vec(-0.24, 1.58, 1.98), vec(-0.18, 1.58, 1.99), vec( 0.18, 1.58, 1.99), vec( 0.24, 1.58, 1.98)
-    ]
-    for pt in pts {
-        m.push_mesh(led, bloodshot.Transform3D.at(pt))
-    }
-    // Delicate thin crimson reticle rings flush on the angled forward Nav-Hub dash.
-    let ring = bloodshot.Mesh3D.ring(0.022, 0.026, 0.004, 0.001, 20)
-    m.push_mesh(ring, bloodshot.Transform3D.at(vec(-0.26, 1.57, 1.94)).pitch(0.46).yaw(0.42))
-    m.push_mesh(ring, bloodshot.Transform3D.at(vec( 0.26, 1.57, 1.94)).pitch(0.46).yaw(-0.42))
-    m
-}
-
-/// Centered square `512x512` HD-2D billboard card (`sz x sz` m, base at local `Y = 0.0`,
-/// top at `Y = sz`, facing local `+Z`) with optional horizontal U flip so 3/4 and Side
-/// profiles ALWAYS face forward toward the ship's nose from BOTH port & starboard flybys!
-priv fn build_billboard_card(sz: f32, flip_u: bool) -> bloodshot.Mesh3D {
-    let m = bloodshot.Mesh3D {}
-    let hw = sz * 0.5
+    let hw = w * 0.5
     let u0 = if flip_u { 1.0f32 } else { 0.0f32 }
     let u1 = if flip_u { 0.0f32 } else { 1.0f32 }
     let uvs = [
@@ -176,13 +177,17 @@ priv fn build_billboard_card(sz: f32, flip_u: bool) -> bloodshot.Mesh3D {
         [
             vec(-hw, 0.0, 0.0)
             vec( hw, 0.0, 0.0)
-            vec( hw, sz, 0.0)
-            vec(-hw, sz, 0.0)
+            vec( hw, h,   0.0)
+            vec(-hw, h,   0.0)
         ],
         uvs,
         vec(0.0, 0.0, 1.0),
     )
     m
+}
+
+priv fn build_billboard_card(sz: f32, flip_u: bool) -> bloodshot.Mesh3D {
+    build_billboard_card_rect(sz, sz, flip_u)
 }
 
 priv fn build_wren_hud_bar() -> bloodshot.Mesh3D {
@@ -321,105 +326,15 @@ priv fn bake_canopy_glass_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D,
     (g_map, n_map)
 }
 
-/// Simple 2-pass separable soft blur (`radius = 2 px`) so projected HUD telemetry lines & blinking
-/// warning rings look naturally out-of-focus like real cinema light projection on a pilot's face!
-priv fn blur_field(src: bloodshot.Field2D) -> bloodshot.Field2D {
-    let w = src.w
-    let h = src.h
-    let tmp = bloodshot.Field2D.zeros(w, h)
-    let out = bloodshot.Field2D.zeros(w, h)
-    let wi = w.to_i32()
-    let hi = h.to_i32()
-    for y in 0i32..hi {
-        for x in 0i32..wi {
-            let acc = 0.0f32
-            for k in -2i32..3i32 {
-                let xx = if x + k < 0 { 0i32 } else if x + k >= wi { wi - 1i32 } else { x + k }
-                acc = acc + src.data[y.to_u64() * w.to_u64() + xx.to_u64()]
-            }
-            tmp.set(x.to_u32(), y.to_u32(), acc * 0.2)
-        }
-    }
-    for y in 0i32..hi {
-        for x in 0i32..wi {
-            let acc = 0.0f32
-            for k in -2i32..3i32 {
-                let yy = if y + k < 0 { 0i32 } else if y + k >= hi { hi - 1i32 } else { y + k }
-                acc = acc + tmp.data[yy.to_u64() * w.to_u64() + x.to_u64()]
-            }
-            out.set(x.to_u32(), y.to_u32(), acc * 0.2)
-        }
-    }
-    out
-}
-
-/// Bake two soft-blurred classic Sci-Fi cockpit light-projection masks (`128x128`):
-///   1. `hud_scroll_alpha`: scrolling pre-flight telemetry text-line blocks, readouts & scanlines.
-///   2. `hud_warn_alpha`: blinking Nav-Hub radar circles, target crosshairs & alert rings.
-/// Zero opaque edge (`radial_mask` fades smoothly to 0 before border) -> pure projected light!
-priv fn bake_hud_projection_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D, bloodshot.Map3D) fails { bloodshot.Error } {
-    let dim = 128u32
-    let scroll_raw = bloodshot.Field2D.zeros(dim, dim)
-    let warn_raw = bloodshot.Field2D.zeros(dim, dim)
-
-    for y in 0u32..dim {
-        let v = y.to_f32() / (dim - 1u32).to_f32()
-        for x in 0u32..dim {
-            let u = x.to_f32() / (dim - 1u32).to_f32()
-            // Smooth oval face/visor vignette so projection falls softly across cheeks, hair & shoulders.
-            let rx = (u - 0.50) / 0.42
-            let ry = (v - 0.50) / 0.42
-            let r2 = rx * rx + ry * ry
-            let vig = ui.clamp01((1.0 - r2) * 1.45)
-
-            // 1. Crisp thin pre-flight telemetry "text lines" (readouts & checklist rows).
-            let row_f = v * 18.0
-            let row_i = row_f.to_i32()
-            let row_frac = row_f - row_i.to_f32()
-            let in_line = if row_frac > 0.32 && row_frac < 0.56 { 1.0f32 } else { 0.0f32 }
-            let h1 = bloodshot.fract01(std.f32.sin((row_i.to_f32() * 19.37 + 3.1)) * 43758.5)
-            let h2 = bloodshot.fract01(std.f32.sin((row_i.to_f32() * 41.13 + 7.7)) * 29117.3)
-            let col_f = u * (8.0 + 5.0 * h1)
-            let col_i = col_f.to_i32()
-            let col_frac = col_f - col_i.to_f32()
-            let word_hash = bloodshot.fract01(std.f32.sin((row_i.to_f32() * 31.7 + col_i.to_f32() * 17.3)) * 9187.1)
-            let word_on = if col_frac > 0.18 && col_frac < 0.80 && word_hash > 0.36 { 1.0f32 } else { 0.0f32 }
-            let bar_on = if (row_i % 5i32 == 0i32) && row_frac > 0.40 && row_frac < 0.49 && u > 0.20 && u < 0.80 { 0.55f32 } else { 0.0f32 }
-            let scan = 0.82 + 0.18 * std.f32.sin(v * 200.0)
-            let s_val = ui.clamp01((in_line * word_on * (0.65 + 0.35 * h2) + bar_on) * scan) * vig * 0.28
-            scroll_raw.set(x, y, s_val)
-
-            // 2. Crisp softly-defocused Nav-Hub tactical radar rings, crosshairs & alert pips!
-            let dx1 = u - 0.36
-            let dy1 = v - 0.42
-            let d1 = std.f32.sqrt(dx1 * dx1 + dy1 * dy1)
-            let ring1 = 1.0 - ui.clamp01(std.f32.abs(d1 - 0.14) / 0.011)
-            let ring1b = 1.0 - ui.clamp01(std.f32.abs(d1 - 0.07) / 0.009)
-            let cross1 = if (std.f32.abs(dx1) < 0.006 && std.f32.abs(dy1) < 0.18 && d1 > 0.035) ||
-                            (std.f32.abs(dy1) < 0.006 && std.f32.abs(dx1) < 0.18 && d1 > 0.035) { 0.70f32 } else { 0.0f32 }
-
-            let dx2 = u - 0.66
-            let dy2 = v - 0.56
-            let d2 = std.f32.sqrt(dx2 * dx2 + dy2 * dy2)
-            let ring2 = 1.0 - ui.clamp01(std.f32.abs(d2 - 0.10) / 0.010)
-            let dot2 = 1.0 - ui.clamp01(d2 / 0.020)
-
-            let dx3 = u - 0.64
-            let dy3 = v - 0.30
-            let d3 = std.f32.sqrt(dx3 * dx3 + dy3 * dy3)
-            let pip3 = 1.0 - ui.clamp01(std.f32.abs(d3 - 0.048) / 0.009)
-
-            let w_val = ui.clamp01(ring1 * 0.90 + ring1b * 0.68 + cross1 * 0.55 + ring2 * 0.85 + dot2 * 0.92 + pip3 * 0.78) * vig * 0.32
-            warn_raw.set(x, y, w_val)
-        }
-    }
-
-    // Light single-pass optical defocus blur -> clearly legible yet authentically projected light!
-    let scroll_soft = blur_field(scroll_raw)
-    let warn_soft = blur_field(warn_raw)
-    let s_map = scroll_soft.upload_linear(mut g)?.clamp()
-    let w_map = warn_soft.upload_linear(mut g)?.clamp()
-    (s_map, w_map)
+/// Optional local RGBA character sprite pair loader (hermetic fallback to tracked repo sprite).
+priv fn load_opt_sprite_pair(
+    mut g: bloodshot.Geometry3D,
+    path: str,
+    fb_rgb: bloodshot.Map3D,
+    fb_a: bloodshot.Map3D,
+) -> (bloodshot.Map3D, bloodshot.Map3D) needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
+    if !(std.sys.Fs.exists(path) ?? false) { return (fb_rgb, fb_a) }
+    load_sprite_pair(mut g, path)?
 }
 
 /// True Bloodshot zero-snow aerospace optical canopy glass:
@@ -462,7 +377,7 @@ priv fn canopy_grime_material(cm: CockpitMeshes) -> bloodshot.Material3D {
     }
 }
 
-priv fn register_cockpit_meshes(mut g: bloodshot.Geometry3D) -> CockpitMeshes needs { bloodshot.Host } fails { bloodshot.Error } {
+priv fn register_cockpit_meshes(mut g: bloodshot.Geometry3D) -> CockpitMeshes needs { std.sys.Fs, bloodshot.Host } fails { bloodshot.Error } {
     let (nova_front_rgb, nova_front_a) = load_sprite_pair(mut g, NOVA_FRONT_PNG)?
     let (nova_qtr_rgb, nova_qtr_a) = load_sprite_pair(mut g, NOVA_QTR_PNG)?
     let (nova_side_rgb, nova_side_a) = load_sprite_pair(mut g, NOVA_SIDE_PNG)?
@@ -470,30 +385,51 @@ priv fn register_cockpit_meshes(mut g: bloodshot.Geometry3D) -> CockpitMeshes ne
     let (tink_a_rgb, tink_a_a) = load_sprite_pair(mut g, TINKERER_WAVE_A_PNG)?
     let (tink_b_rgb, tink_b_a) = load_sprite_pair(mut g, TINKERER_WAVE_B_PNG)?
     let (canopy_grime_alpha, canopy_normal) = bake_canopy_glass_maps(mut g)?
-    let (hud_scroll_alpha, hud_warn_alpha) = bake_hud_projection_maps(mut g)?
+
+    // Optional local ComfyUI canon action sprites + strictly alpha-masked HD-2D normal maps!
+    let (nova_alert_rgb, nova_alert_a) = load_opt_sprite_pair(mut g, "target/pbr_pack/nova_alert.png", nova_front_rgb, nova_front_a)?
+    let has_walk_full = std.sys.Fs.exists("target/pbr_pack/nova_walk_full_back.png") ?? false
+    let (nova_walk_rgb, nova_walk_a) = load_opt_sprite_pair(mut g, "target/pbr_pack/nova_walk_full_back.png", nova_back_rgb, nova_back_a)?
+    let (nova_btn_rgb, nova_btn_a) = load_opt_sprite_pair(mut g, "target/pbr_pack/nova_seated_button.png", nova_front_rgb, nova_front_a)?
+    let (nova_stk_rgb, nova_stk_a) = load_opt_sprite_pair(mut g, "target/pbr_pack/nova_seated_stick.png", nova_front_rgb, nova_front_a)?
+
+    let has_char_normals = std.sys.Fs.exists("target/pbr_pack/nova_front_normal.png") ?? false
+    let nova_front_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_front_normal.png", canopy_normal)?.clamp()
+    let nova_alert_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_alert_normal.png", nova_front_nrm)?.clamp()
+    let nova_walk_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_walk_full_back_normal.png", nova_front_nrm)?.clamp()
+    let nova_btn_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_seated_button_normal.png", nova_front_nrm)?.clamp()
+    let nova_stk_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_seated_stick_normal.png", nova_front_nrm)?.clamp()
+    let nova_qtr_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_qtr_normal.png", nova_front_nrm)?.clamp()
+    let nova_side_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_side_normal.png", nova_front_nrm)?.clamp()
+    let nova_back_nrm = load_opt_normal_map(mut g, "target/pbr_pack/nova_back_normal.png", nova_front_nrm)?.clamp()
+    let tink_a_nrm = load_opt_normal_map(mut g, "target/pbr_pack/tinkerer_a_normal.png", canopy_normal)?.clamp()
+    let tink_b_nrm = load_opt_normal_map(mut g, "target/pbr_pack/tinkerer_b_normal.png", tink_a_nrm)?.clamp()
+
     CockpitMeshes {
         tub_walls: g.add(build_cockpit_tub())
         seat_frame: g.add(build_pilot_seat())
         yoke_controls: g.add(build_yoke_controls())
         hud_cyan: g.add(build_cockpit_hud_cyan())
         hud_amber: g.add(build_cockpit_hud_amber())
-        pilot_card_fwd: g.add(build_billboard_card(0.58, false))
-        pilot_card_flip: g.add(build_billboard_card(0.58, true))
-        hud_proj_card: g.add(build_billboard_card(0.46, false))
-        hud_warn_lights: g.add(build_hud_warn_lights())
+        pilot_card_fwd: g.add(build_billboard_card(0.64, false))
+        pilot_card_flip: g.add(build_billboard_card(0.64, true))
+        walk_full_card: g.add(build_billboard_card_rect(0.56, 0.84, false))
         wren_card: g.add(build_billboard_card(0.36, false))
         wren_hud_bar: g.add(build_wren_hud_bar())
         canopy_frame_local: g.add(build_canopy_frame_hinged())
         canopy_glass_local: g.add(build_canopy_glass_hinged_inset(0.0))
-        canopy_grime_local: g.add(build_canopy_glass_hinged_inset(0.004))
-        nova_front_rgb, nova_front_a
-        nova_qtr_rgb, nova_qtr_a
-        nova_side_rgb, nova_side_a
-        nova_back_rgb, nova_back_a
-        tink_a_rgb, tink_a_a
-        tink_b_rgb, tink_b_a
+        nova_front_rgb, nova_front_a, nova_front_nrm
+        nova_alert_rgb, nova_alert_a, nova_alert_nrm
+        nova_walk_rgb, nova_walk_a, nova_walk_nrm, has_walk_full
+        nova_btn_rgb, nova_btn_a, nova_btn_nrm
+        nova_stk_rgb, nova_stk_a, nova_stk_nrm
+        nova_qtr_rgb, nova_qtr_a, nova_qtr_nrm
+        nova_side_rgb, nova_side_a, nova_side_nrm
+        nova_back_rgb, nova_back_a, nova_back_nrm
+        tink_a_rgb, tink_a_a, tink_a_nrm
+        tink_b_rgb, tink_b_a, tink_b_nrm
+        has_char_normals
         canopy_grime_alpha, canopy_normal
-        hud_scroll_alpha, hud_warn_alpha
     }
 }
 
@@ -546,26 +482,39 @@ priv fn emit_cockpit(
     let ftl_g = ui.clamp01((t_film - 31.40) / 1.40) * (1.0 - ui.clamp01((t_film - 34.00) / 0.40))
     let reentry_u = ui.clamp01((t_film - 40.90) / 1.50)
 
-    // Shot 2 (16..20 s) active head-look: scans left alarm panel -> checks center HUD -> locks forward!
-    let scan_bias = if t_film >= 15.8 && t_film < 20.0 {
-        let u1 = ui.clamp01((t_film - 16.0) / 1.15)
-        let u2 = ui.clamp01((t_film - 17.25) / 0.95)
-        let look_left = -0.52 * (1.0 - bloodshot.ease_at(bloodshot.Ease.CubicInOut, u1))
-        let look_right = 0.36 * std.f32.sin(u2 * std.f32.PI)
-        look_left + look_right
+    // Shot 2 (16.0..20.0 s): Full-body walk down corridor (`16.0..17.25 s`) -> sit firmly in pilot
+    // seat & press ignition button (`17.25..18.55 s`) -> grip HOTAS stick & throttle (`18.55..25.8 s`)!
+    let is_walking = t_film >= 15.80 && t_film < 17.25
+    let board_u = if t_film < 17.25 {
+        bloodshot.ease_at(bloodshot.Ease.CubicInOut, ui.clamp01((t_film - 16.00) / 1.25))
+    } else {
+        1.0
+    }
+    let walk_z = if is_walking { -0.58 + (0.96 + 0.58) * board_u } else { 1.26 }
+    let step_bob = if is_walking { 0.024 * std.f32.abs(std.f32.sin(board_u * std.f32.PI * 4.0)) } else { 0.0 }
+    // Seated pivot places hips firmly on the cushion (`y = 1.35`) so thighs stay tucked behind
+    // the dash while her hands pressing the button / gripping the control yoke read clearly!
+    let base_y = if is_walking && cm.has_walk_full { 1.18 + step_bob } else { 1.35 }
+
+    let scan_bias = if t_film >= 17.85 && t_film < 19.50 {
+        let u2 = ui.clamp01((t_film - 17.85) / 1.15)
+        0.18 * std.f32.sin(u2 * std.f32.PI)
     } else {
         0.0
     }
     let vib = (0.003 * (launch_g + ftl_g) + 0.006 * reentry_u) * std.f32.sin(t_film * 52.0)
-    let lean_z = 0.032 * ui.clamp01((t_film - 17.2) / 0.8) * (1.0 - launch_g)
-        - 0.048 * (launch_g * 0.7 + ftl_g)
-        + 0.036 * reentry_u
-    let head_pitch = 0.055 * latch_brace - 0.07 * ftl_g + 0.06 * reentry_u
-    let head_roll = 0.045 * std.f32.sin(t_film * 3.8) * (if t_film < 20.0 { 1.0 } else { 0.35 })
-        + 0.035 * reentry_u * std.f32.sin(t_film * 29.0)
+    let lean_z = if is_walking {
+        0.0
+    } else {
+        0.028 * ui.clamp01((t_film - 17.8) / 0.8) * (1.0 - launch_g)
+            - 0.044 * (launch_g * 0.7 + ftl_g)
+            + 0.036 * reentry_u
+    }
+    let head_pitch = 0.050 * latch_brace - 0.06 * ftl_g + 0.055 * reentry_u
+    let head_roll = 0.030 * std.f32.sin(t_film * 3.8) * (if t_film < 20.0 { 1.0 } else { 0.35 })
+        + 0.032 * reentry_u * std.f32.sin(t_film * 29.0)
 
-    // Angle-swapped 4-direction HD-2D Sprite Selection from live hull-local camera azimuth + head-look!
-    let seat_pivot = vec(0.0, 1.38 + breath_y - 0.014 * latch_brace + vib, 1.26 + lean_z)
+    let seat_pivot = vec(0.0, base_y + breath_y - 0.014 * latch_brace + vib, walk_z + lean_z)
     let cam_loc = world_to_hull(hull_open, cam_eye)
     let dx = cam_loc.x - seat_pivot.x
     let dz = cam_loc.z - seat_pivot.z
@@ -573,36 +522,70 @@ priv fn emit_cockpit(
     let eff_yaw = cam_yaw + scan_bias
     let abs_yaw = std.f32.abs(eff_yaw)
 
-    // Pick Front / 3-4 / True 90-deg Side Profile / Back & mirror horizontally so Nova looks
-    // toward what she is actively scanning (console alarm -> windshield -> re-entry horizon)!
-    let (rgb_map, a_map, flip_u) = if abs_yaw < 0.42 {
-        (cm.nova_front_rgb, cm.nova_front_a, false)
-    } else if abs_yaw < 1.15 {
-        (cm.nova_qtr_rgb, cm.nova_qtr_a, eff_yaw > 0.0)
+    // Action sprite + paired alpha-masked HD-2D normal map selection!
+    let is_button_beat = t_film >= 17.25 && t_film < 18.55
+    let is_stick_beat = (t_film >= 18.55 && t_film < 26.20)
+    let is_alert_beat = t_film >= 30.20 && t_film < 34.00
+    let (rgb_map, a_map, nrm_map, flip_u, use_full_walk) = if is_walking && cm.has_walk_full && abs_yaw > 1.85 {
+        (cm.nova_walk_rgb, cm.nova_walk_a, cm.nova_walk_nrm, false, true)
+    } else if abs_yaw < 0.55 {
+        if is_alert_beat {
+            (cm.nova_alert_rgb, cm.nova_alert_a, cm.nova_alert_nrm, false, false)
+        } else if is_button_beat {
+            (cm.nova_btn_rgb, cm.nova_btn_a, cm.nova_btn_nrm, false, false)
+        } else if is_stick_beat {
+            (cm.nova_stk_rgb, cm.nova_stk_a, cm.nova_stk_nrm, false, false)
+        } else {
+            (cm.nova_front_rgb, cm.nova_front_a, cm.nova_front_nrm, false, false)
+        }
+    } else if abs_yaw < 1.20 {
+        (cm.nova_qtr_rgb, cm.nova_qtr_a, cm.nova_qtr_nrm, eff_yaw > 0.0, false)
     } else if abs_yaw < 2.20 {
-        (cm.nova_side_rgb, cm.nova_side_a, dx > 0.0)
+        (cm.nova_side_rgb, cm.nova_side_a, cm.nova_side_nrm, dx > 0.0, false)
     } else {
-        (cm.nova_back_rgb, cm.nova_back_a, false)
+        (cm.nova_back_rgb, cm.nova_back_a, cm.nova_back_nrm, false, false)
     }
 
-    // Reactive cockpit illumination kissing Nova's face: red hangar alert -> cyan HUD boot ->
-    // electric blue-white FTL surge -> fiery orange-amber atmospheric re-entry glow!
-    let alarm_mix = if t_film < 20.5 { alert_pulse * 0.22 } else { 0.0 }
-    let em_r = 0.26 + alarm_mix + 0.34 * ftl_g + 0.42 * reentry_u
-    let em_g = 0.28 + 0.14 * avionics_boot + 0.44 * ftl_g + 0.18 * reentry_u
-    let em_b = 0.32 + 0.24 * avionics_boot + 0.65 * ftl_g - 0.08 * reentry_u
+    // Calibrated low self-emission so real 3D sweeping lights + strictly alpha-masked HD-2D
+    // normal maps sculpt rich 2.5D volume across Nova's sky-blue hair, face & white jacket!
+    let em_r = 0.11 + 0.10 * ftl_g + 0.34 * reentry_u
+    let em_g = 0.13 + 0.06 * avionics_boot + 0.14 * ftl_g + 0.15 * reentry_u
+    let em_b = 0.16 + 0.10 * avionics_boot + 0.22 * ftl_g - 0.04 * reentry_u
 
-    let pilot_card_mat = bloodshot.Material3D {
-        albedo: vec(0.94, 0.96, 1.0)
-        metallic: 0.0
-        roughness: 0.65
-        albedo_map: rgb_map
-        alpha_map: a_map
-        alpha_cutoff: 0.42
-        emissive_map: rgb_map
-        emission: vec(em_r, em_g, em_b)
+    let pilot_card_mat = if cm.has_char_normals {
+        bloodshot.Material3D {
+            albedo: vec(0.96, 0.98, 1.0)
+            metallic: 0.0
+            roughness: 0.48
+            clearcoat: 0.14
+            coat_roughness: 0.28
+            albedo_map: rgb_map
+            alpha_map: a_map
+            alpha_cutoff: 0.42
+            normal_map: nrm_map
+            normal_strength: 0.85
+            emissive_map: rgb_map
+            emission: vec(em_r, em_g, em_b)
+        }
+    } else {
+        bloodshot.Material3D {
+            albedo: vec(0.96, 0.98, 1.0)
+            metallic: 0.0
+            roughness: 0.62
+            albedo_map: rgb_map
+            alpha_map: a_map
+            alpha_cutoff: 0.42
+            emissive_map: rgb_map
+            emission: vec(em_r + 0.12, em_g + 0.12, em_b + 0.14)
+        }
     }
-    let card_mesh = if flip_u { cm.pilot_card_flip } else { cm.pilot_card_fwd }
+    let card_mesh = if use_full_walk {
+        cm.walk_full_card
+    } else if flip_u {
+        cm.pilot_card_flip
+    } else {
+        cm.pilot_card_fwd
+    }
     let bb_local = bloodshot.Transform3D.at(seat_pivot)
         .yaw(cam_yaw)
         .pitch(head_pitch)
@@ -610,82 +593,44 @@ priv fn emit_cockpit(
     let p0 = hull_open.compose(bb_local)
     let p1 = hull_close.compose(bb_local)
 
-    let hud_c = 0.85 + 1.15 * avionics_boot
+    // Subtle cockpit HUD surge when Nova presses the ignition button at `t = 18.0..18.6 s`!
+    let btn_flash = if t_film >= 17.85 && t_film < 18.65 {
+        std.f32.sin(ui.clamp01((t_film - 17.85) / 0.80) * std.f32.PI) * 1.4
+    } else {
+        0.0
+    }
+    let hud_c = 0.85 + 1.15 * avionics_boot + btn_flash
     let hud_cyan_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-        emission: vec(0.20 * hud_c, 1.55 * hud_c, 2.40 * hud_c)
+        emission: vec(0.18 * hud_c, 1.40 * hud_c, 2.25 * hud_c)
     }
-    let hud_a = 0.90 + 1.20 * alert_pulse
+    let hud_a = 0.55 + 0.45 * alert_pulse
     let hud_amber_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-        emission: vec(2.2 * hud_a, 0.95 * hud_a, 0.16 * hud_a)
+        emission: vec(1.45 * hud_a, 0.70 * hud_a, 0.14 * hud_a)
     }
+
+    // Subtle animated flight-stick pull back when Nova grabs the HOTAS stick at `18.6+ s`!
+    let stick_pull = bloodshot.ease_at(bloodshot.Ease.ExpoOut, ui.clamp01((t_film - 18.60) / 0.45)) * 0.045
+    let yoke_xf = bloodshot.Transform3D.at(vec(0.0, 0.0, -stick_pull))
 
     emit_ship_part(mut s, cm.tub_walls, hull_open, hull_close, tub_mat, "FV_Regulus_1_Cockpit_Tub")
     emit_ship_part(mut s, cm.seat_frame, hull_open, hull_close, seat_mat, "FV_Regulus_1_Pilot_Seat")
-    emit_ship_part(mut s, cm.yoke_controls, hull_open, hull_close, frame_mat.clone(), "FV_Regulus_1_Yoke")
+    emit_ship_part(mut s, cm.yoke_controls, hull_open.compose(yoke_xf), hull_close.compose(yoke_xf), frame_mat.clone(), "FV_Regulus_1_Yoke")
     emit_ship_part(mut s, cm.hud_cyan, hull_open, hull_close, hud_cyan_mat, "FV_Regulus_1_HUD_Cyan")
     emit_ship_part(mut s, cm.hud_amber, hull_open, hull_close, hud_amber_mat, "FV_Regulus_1_HUD_Amber")
     emit_ship_part(mut s, card_mesh, p0, p1, pilot_card_mat, "Capt_Nova_HD2D_Sprite")
 
-    // Blinking multi-zone crimson Nav-Hub warning lamps & dash reticle rings!
-    let warn_blink = 0.28 + 0.72 * (0.5 + 0.5 * std.f32.sin(t_film * 13.5))
-    let warn_lamp_mat = bloodshot.Material3D {
-        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-        emission: vec(3.8 * warn_blink, 0.28 * warn_blink, 0.14 * warn_blink)
-    }
-    emit_ship_part(mut s, cm.hud_warn_lights, hull_open, hull_close, warn_lamp_mat, "FV_Regulus_1_HUD_Warn_Lights")
-
-    // Classic Sci-Fi "projector on actor's face": soft-blurred scrolling cyan pre-flight telemetry
-    // text lines + blinking crimson Nav-Hub radar circles projected right across Nova in cockpit
-    // close-ups (Shot 2 Launch Prep `15.8..20.2 s` & Shot 5B FTL Intercut `30.2..34.0 s`)!
-    if (t_film >= 15.8 && t_film < 20.2) || (t_film >= 30.2 && t_film < 34.0) {
-        let scroll_shift = bloodshot.fract01(t_film * 0.42) * 0.08 - 0.04
-        let proj_scroll_local = bb_local.compose(bloodshot.Transform3D.at(vec(0.0, 0.18 + scroll_shift, 0.030)))
-        let scroll_gain = if t_film >= 30.2 { 3.2 } else { 2.2 + 0.85 * avionics_boot }
-        let scroll_mat = bloodshot.Material3D {
-            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-            emission: vec(0.28 * scroll_gain, 2.05 * scroll_gain, 2.95 * scroll_gain)
-            alpha_map: cm.hud_scroll_alpha
-            alpha_cutoff: 0.0
-            transparent_shadows: true
-        }
-        emit_ship_part(
-            mut s, cm.hud_proj_card,
-            hull_open.compose(proj_scroll_local), hull_close.compose(proj_scroll_local),
-            scroll_mat, "Capt_Nova_HUD_Telemetry_Proj",
-        )
-
-        let ring_pulse = 0.25 + 0.75 * (0.5 + 0.5 * std.f32.sin(t_film * 10.5))
-        let ring_rot = 0.18 * std.f32.sin(t_film * 2.2)
-        let proj_warn_local = bb_local.compose(
-            bloodshot.Transform3D.at(vec(0.0, 0.20, 0.042)).rotated_about(vec(0.0, 0.0, 1.0), ring_rot),
-        )
-        let warn_proj_mat = bloodshot.Material3D {
-            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
-            emission: vec(3.8 * ring_pulse, 0.30 * ring_pulse, 0.16 * ring_pulse)
-            alpha_map: cm.hud_warn_alpha
-            alpha_cutoff: 0.0
-            transparent_shadows: true
-        }
-        emit_ship_part(
-            mut s, cm.hud_proj_card,
-            hull_open.compose(proj_warn_local), hull_close.compose(proj_warn_local),
-            warn_proj_mat, "Capt_Nova_HUD_Warn_Proj",
-        )
-    }
-
+    // Crystal-clear split-glass optical canopy (zero noisy stochastic grime stipple over Nova!).
     let hinge = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
     let c0 = hull_open.compose(bloodshot.Transform3D.at(hinge).pitch(-canopy_open_rad))
     let c1 = hull_close.compose(bloodshot.Transform3D.at(hinge).pitch(-canopy_close_rad))
     emit_ship_part(mut s, cm.canopy_frame_local, c0, c1, frame_mat, "FV_Regulus_1_Canopy_Frame")
     emit_ship_part(mut s, cm.canopy_glass_local, c0, c1, glass_mat, "FV_Regulus_1_Canopy_Glass")
-    emit_ship_part(mut s, cm.canopy_grime_local, c0, c1, canopy_grime_material(cm), "FV_Regulus_1_Canopy_Grime")
 }
 
 /// Emit our adorable 2-frame animated waving HD-2D Tiny Tinkerer inside Wren (`SS Zaunkönig-1`)'s
-/// crystal-clear bubble dome! Once Wren undocks (`t_film >= 18.25 s`), he enthusiastically alternates
-/// `tinkerer_wave_a` / `tinkerer_wave_b` at ~4.2 Hz with a cheerful bob to wave goodbye!
+/// crystal-clear bubble dome, upgraded with strictly alpha-masked HD-2D normal relighting!
 priv fn emit_wren_pilot(
     mut s: bloodshot.Scene3D,
     cm: CockpitMeshes,
@@ -701,20 +646,35 @@ priv fn emit_wren_pilot(
     let cam_loc = world_to_hull(wren_open, cam_eye)
     let cam_yaw = std.f32.atan2(cam_loc.x - seat_pivot.x, cam_loc.z - seat_pivot.z)
 
-    let (rgb_map, a_map) = if frame_b {
-        (cm.tink_b_rgb, cm.tink_b_a)
+    let (rgb_map, a_map, nrm_map) = if frame_b {
+        (cm.tink_b_rgb, cm.tink_b_a, cm.tink_b_nrm)
     } else {
-        (cm.tink_a_rgb, cm.tink_a_a)
+        (cm.tink_a_rgb, cm.tink_a_a, cm.tink_a_nrm)
     }
-    let tink_mat = bloodshot.Material3D {
-        albedo: vec(0.96, 0.98, 1.0)
-        metallic: 0.0
-        roughness: 0.62
-        albedo_map: rgb_map
-        alpha_map: a_map
-        alpha_cutoff: 0.42
-        emissive_map: rgb_map
-        emission: vec(0.45, 0.47, 0.52)
+    let tink_mat = if cm.has_char_normals {
+        bloodshot.Material3D {
+            albedo: vec(0.96, 0.98, 1.0)
+            metallic: 0.0
+            roughness: 0.50
+            albedo_map: rgb_map
+            alpha_map: a_map
+            alpha_cutoff: 0.42
+            normal_map: nrm_map
+            normal_strength: 0.80
+            emissive_map: rgb_map
+            emission: vec(0.24, 0.26, 0.30)
+        }
+    } else {
+        bloodshot.Material3D {
+            albedo: vec(0.96, 0.98, 1.0)
+            metallic: 0.0
+            roughness: 0.62
+            albedo_map: rgb_map
+            alpha_map: a_map
+            alpha_cutoff: 0.42
+            emissive_map: rgb_map
+            emission: vec(0.45, 0.47, 0.52)
+        }
     }
     let hud_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
