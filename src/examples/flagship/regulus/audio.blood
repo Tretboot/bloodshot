@@ -1,0 +1,61 @@
+/// Synchronized BS.1770-4 mastered soundscape for the 11 s FV Regulus-1 & Wren showcase.
+/// Keeps head silence exact (no hiss or studio bed) and locks every transient to the film clock.
+namespace bloodshot.regulus
+
+priv const FILM_DURATION_MS: u64 = 11000
+priv const CUT_BAY_MS: u64 = 2800
+priv const CUT_SPACE_MS: u64 = 5000
+priv const CUT_PLANET_MS: u64 = 7800
+
+priv fn render_soundtrack(wav_path: str) -> bloodshot.AudioClip needs { std.sys.Fs } fails { bloodshot.Error } {
+    let dur_ns = bloodshot.ms(FILM_DURATION_MS)
+    let tr = audio.sfx.Track.new(dur_ns, 48000u32)
+
+    // 0.24 s — Magnetic deck clamps release with heavy structural lock thump.
+    tr.lock_hit(bloodshot.ms(240), 196.0, -0.22, audio.sfx.FoleyLevel.Accent)
+    tr.sub_lock(bloodshot.ms(240), 82.0, 44.0, 260.0, 0.26)
+    tr.lock_hit(bloodshot.ms(320), 220.0, 0.22, audio.sfx.FoleyLevel.Tactile)
+
+    // 0.48 s — Reactor spool-up harmonic glide and pre-ignition riser into liftoff.
+    tr.glide_tone(bloodshot.ms(480), 920.0, 62.0, 148.0, -0.15, 0.15, 0.18)
+    tr.add_anticipation_riser(0.95, 0.45, -18.0)
+
+    // 0.95 s — Thruster ignition impact and low billowing hangar wash during liftoff & pivot.
+    tr.add_cinema_impact(0.95, 0.85, -10.5)
+    tr.whoosh(bloodshot.ms(940), 1850.0, 110.0, 240.0, -0.25, 0.18, audio.sfx.FoleyLevel.Hero)
+    tr.sweep(bloodshot.ms(1150), 1600.0, 75.0, 165.0, 1.8, 0.20, -0.12, 0.22)
+
+    // 1.55 s — Landing gear retraction mechanical latch sequence.
+    tr.lock_hit(bloodshot.ms(1550), 310.0, -0.28, audio.sfx.FoleyLevel.Tactile)
+    tr.lock_hit(bloodshot.ms(1720), 340.0, 0.28, audio.sfx.FoleyLevel.Tactile)
+    tr.add_harmonic_tick(2.15, 520.0, 0.0, -20.0)
+
+    // 2.80 s — Shot 2: Full-burn launch down the hangar bay through colored light curtains.
+    tr.add_cinema_impact(2.80, 1.05, -12.0)
+    tr.whoosh(bloodshot.ms(2780), 2150.0, 140.0, 620.0, -0.58, 0.65, audio.sfx.FoleyLevel.Hero)
+    tr.sweep(bloodshot.ms(2950), 1900.0, 95.0, 310.0, 2.4, -0.45, 0.55, 0.26)
+
+    // 4.25 s — Crossing the cyan airlock energy curtain into vacuum.
+    tr.glide_tone(bloodshot.ms(4250), 700.0, 340.0, 130.0, 0.15, 0.45, 0.15)
+    tr.add_anticipation_riser(5.00, 0.55, -19.0)
+
+    // 5.00 s — Shot 3: Colossal space station scale reveal deep sub drop.
+    tr.add_cinema_impact(5.00, 0.52, -9.0)
+    tr.sub_lock(bloodshot.ms(5020), 68.0, 32.0, 1350.0, 0.30)
+    tr.whoosh(bloodshot.ms(5120), 1850.0, 240.0, 76.0, -0.30, 0.42, audio.sfx.FoleyLevel.Bed)
+
+    // 7.80 s — Shot 4: Orbital planet flyby arrival & Wren dorsal clamp unlock!
+    tr.sub_lock(bloodshot.ms(7800), 60.0, 36.0, 650.0, 0.22)
+    tr.lock_hit(bloodshot.ms(8140), 420.0, 0.08, audio.sfx.FoleyLevel.Accent)
+    tr.add_harmonic_tick(8.22, 680.0, 0.12, -16.0)
+    tr.add_anticipation_riser(8.55, 0.38, -17.0)
+
+    // 8.55 s — Wren twin-boom fighter ignites & peels starboard-up while Regulus banks port-down!
+    tr.add_cinema_impact(8.55, 1.12, -11.0)
+    tr.glide_tone(bloodshot.ms(8450), 1450.0, 220.0, 580.0, 0.05, 0.78, 0.20)
+    tr.whoosh(bloodshot.ms(8520), 1950.0, 280.0, 860.0, 0.08, 0.85, audio.sfx.FoleyLevel.Hero)
+    tr.sweep(bloodshot.ms(8620), 2100.0, 130.0, 64.0, 2.0, -0.10, -0.72, 0.24)
+
+    bloodshot.write_wav_i16(wav_path, tr.master_clean(-21.5, -2.5))?
+    bloodshot.AudioClip.single(wav_path)
+}

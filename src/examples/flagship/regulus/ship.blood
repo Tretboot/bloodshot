@@ -1,0 +1,868 @@
+/// Hero starship FV Regulus-1 (Freeport Vessel) and independent parasite mini-fighter Wren.
+/// Sculpted with multi-station chined lofts, tapered swept airfoil wings, De Laval engine bells,
+/// faceted cockpit canopy, and articulating landing gear. Right-handed Y-up, 1 unit = 1 m.
+namespace bloodshot.regulus
+
+priv struct ShipMeshes {
+    priv hull_primary: bloodshot.MeshId
+    priv hull_keel: bloodshot.MeshId
+    priv hull_trim_amber: bloodshot.MeshId
+    priv hull_trim_cyan: bloodshot.MeshId
+    priv canopy_frame: bloodshot.MeshId
+    priv canopy_glass: bloodshot.MeshId
+    priv cockpit_console: bloodshot.MeshId
+    priv engine_bells: bloodshot.MeshId
+    priv engine_core_main: bloodshot.MeshId
+    priv engine_core_flank: bloodshot.MeshId
+    priv nav_red: bloodshot.MeshId
+    priv nav_green: bloodshot.MeshId
+    priv headlights: bloodshot.MeshId
+    priv wren_hull: bloodshot.MeshId
+    priv wren_trim: bloodshot.MeshId
+    priv wren_canopy: bloodshot.MeshId
+    priv wren_bells: bloodshot.MeshId
+    priv wren_cores: bloodshot.MeshId
+    priv gear_strut: bloodshot.MeshId
+}
+
+@derive(Copy)
+priv struct ShipPose {
+    priv hull: bloodshot.Transform3D
+    priv gear_deploy: f32
+    priv burn: f32
+    priv strobe: f32
+}
+
+@derive(Copy)
+priv struct WrenPose {
+    priv hull: bloodshot.Transform3D
+    priv burn: f32
+    priv detached: bool
+}
+
+priv fn vec(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn prof(r: f32, h: f32) -> bloodshot.Profile3D { bloodshot.profile3d(r, h) }
+
+/// 12-point symmetric chined cross-section in XY at station `z`, wound CCW looking from +Z
+/// so `mesh_loft` marching along +Z emits outward normals.
+priv fn fuselage_ring(
+    z: f32,
+    w_top: f32,
+    w_chine: f32,
+    w_bot: f32,
+    y_top: f32,
+    y_chi_hi: f32,
+    y_chi_lo: f32,
+    y_bot: f32,
+    dorsal_dip: f32,
+) -> Vec<bloodshot.V3> {
+    let yc = y_top - dorsal_dip
+    [
+        vec(w_top * 0.48, yc, z)
+        vec(0.0, yc, z)
+        vec(-w_top * 0.48, yc, z)
+        vec(-w_top, y_top, z)
+        vec(-w_chine, y_chi_hi, z)
+        vec(-w_chine * 0.96, y_chi_lo, z)
+        vec(-w_bot, y_bot, z)
+        vec(0.0, y_bot - 0.03, z)
+        vec(w_bot, y_bot, z)
+        vec(w_chine * 0.96, y_chi_lo, z)
+        vec(w_chine, y_chi_hi, z)
+        vec(w_top, y_top, z)
+    ]
+}
+
+/// 6-point tapered diamond airfoil section in YZ at span coordinate `x`.
+/// Wound CCW around +X when marching toward +X (or mirrored for -X via flip).
+priv fn wing_ring(x: f32, z_lead: f32, z_trail: f32, y_mid: f32, half_t: f32) -> Vec<bloodshot.V3> {
+    let z_crest = z_trail + (z_lead - z_trail) * 0.62
+    let z_back = z_trail + (z_lead - z_trail) * 0.24
+    [
+        vec(x, y_mid, z_lead)
+        vec(x, y_mid + half_t, z_crest)
+        vec(x, y_mid + half_t * 0.72, z_back)
+        vec(x, y_mid, z_trail)
+        vec(x, y_mid - half_t * 0.62, z_back)
+        vec(x, y_mid - half_t * 0.85, z_crest)
+    ]
+}
+
+/// Build a lofted swept wing (starboard `side = +1.0` or port `side = -1.0`).
+priv fn build_swept_wing(side: f32) -> bloodshot.Mesh3D {
+    let r0 = wing_ring(side * 1.05, 1.15, -2.55, 1.12, 0.24)
+    let r1 = wing_ring(side * 1.92, 0.35, -2.58, 1.06, 0.17)
+    let r2 = wing_ring(side * 2.75, -0.42, -2.42, 0.96, 0.11)
+    let r3 = wing_ring(side * 3.32, -0.95, -2.18, 0.86, 0.065)
+    let rings: Vec<Vec<bloodshot.V3>> = if side > 0.0 {
+        [r0, r1, r2, r3]
+    } else {
+        [r3, r2, r1, r0]
+    }
+    let w = bloodshot.mesh_loft(rings.view_of(), bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+    w.creased_normals(28.0)
+}
+
+/// Build one canted dorsal tail fin via exact 2-station loft (guaranteed watertight & flush).
+priv fn build_canted_fin(side: f32) -> bloodshot.Mesh3D {
+    let b0: Vec<bloodshot.V3> = [
+        vec(side * 1.08, 1.40, -1.25)
+        vec(side * 1.15, 1.40, -1.70)
+        vec(side * 1.14, 1.40, -2.72)
+        vec(side * 1.02, 1.40, -2.72)
+        vec(side * 1.01, 1.40, -1.70)
+    ]
+    let t0: Vec<bloodshot.V3> = [
+        vec(side * 1.44, 2.34, -2.02)
+        vec(side * 1.49, 2.34, -2.28)
+        vec(side * 1.48, 2.34, -2.86)
+        vec(side * 1.40, 2.34, -2.86)
+        vec(side * 1.39, 2.34, -2.28)
+    ]
+    // Ensure outward winding for both port and starboard fins.
+    let rings: Vec<Vec<bloodshot.V3>> = if side > 0.0 { [b0, t0] } else { [t0, b0] }
+    let f = bloodshot.mesh_loft(rings.view_of(), bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+    f.creased_normals(26.0)
+}
+
+/// Flush accent band wrapped directly onto the upper third of a canted fin (zero floating gap!).
+priv fn build_fin_stripe(side: f32) -> bloodshot.Mesh3D {
+    let lo_s = 0.62f32
+    let hi_s = 0.86f32
+    let pad = 0.014f32
+    let lerp_pt = [
+        (vec(side * 1.08, 1.40, -1.25), vec(side * 1.44, 2.34, -2.02))
+        (vec(side * 1.15, 1.40, -1.70), vec(side * 1.49, 2.34, -2.28))
+        (vec(side * 1.14, 1.40, -2.72), vec(side * 1.48, 2.34, -2.86))
+        (vec(side * 1.02, 1.40, -2.72), vec(side * 1.40, 2.34, -2.86))
+        (vec(side * 1.01, 1.40, -1.70), vec(side * 1.39, 2.34, -2.28))
+    ]
+    let r_lo = Vec.with_capacity<bloodshot.V3>(5)
+    let r_hi = Vec.with_capacity<bloodshot.V3>(5)
+    for k in 0..5 {
+        let (a, b) = lerp_pt[k]
+        let dx = if k == 1 || k == 2 { side * pad } else if k == 3 || k == 4 { -side * pad } else { 0.0 }
+        let dz = if k == 0 { pad } else if k == 2 || k == 3 { -pad } else { 0.0 }
+        let p_lo = a.lerp(b, lo_s).add(vec(dx, 0.0, dz))
+        let p_hi = a.lerp(b, hi_s).add(vec(dx, 0.0, dz))
+        r_lo.push(p_lo)
+        r_hi.push(p_hi)
+    }
+    let rings: Vec<Vec<bloodshot.V3>> = if side > 0.0 { [r_lo, r_hi] } else { [r_hi, r_lo] }
+    let s = bloodshot.mesh_loft(rings.view_of(), bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+    s.creased_normals(26.0)
+}
+
+/// Build a sleek swept sharklet wingtip stabilizer blade (port or starboard, zero boxy slab!).
+priv fn build_wingtip_blade(side: f32) -> bloodshot.Mesh3D {
+    let sx = side * 3.30
+    let bot: Vec<bloodshot.V3> = [
+        vec(sx, 0.52, -1.52)
+        vec(sx + side * 0.045, 0.52, -1.85)
+        vec(sx, 0.52, -2.30)
+        vec(sx - side * 0.045, 0.52, -1.85)
+    ]
+    let mid: Vec<bloodshot.V3> = [
+        vec(sx + side * 0.04, 0.86, -0.92)
+        vec(sx + side * 0.095, 0.86, -1.58)
+        vec(sx + side * 0.04, 0.86, -2.24)
+        vec(sx - side * 0.055, 0.86, -1.58)
+    ]
+    let top: Vec<bloodshot.V3> = [
+        vec(sx + side * 0.14, 1.24, -1.48)
+        vec(sx + side * 0.17, 1.24, -1.86)
+        vec(sx + side * 0.14, 1.24, -2.34)
+        vec(sx + side * 0.10, 1.24, -1.86)
+    ]
+    let rings: Vec<Vec<bloodshot.V3>> = if side > 0.0 { [bot, mid, top] } else { [top, mid, bot] }
+    bloodshot.mesh_loft(rings.view_of(), bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+        .creased_normals(28.0)
+}
+
+priv fn build_hull_primary() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+
+    // 1. Sculpted 9-station chined fuselage loft (stern Z = -3.12 -> sleek chisel prow Z = +4.22).
+    let rings = [
+        fuselage_ring(-3.12, 1.02, 1.30, 0.88, 1.46, 1.18, 0.92, 0.68, 0.04)
+        fuselage_ring(-2.65, 1.18, 1.54, 1.04, 1.56, 1.24, 0.92, 0.62, 0.14)
+        fuselage_ring(-1.55, 1.24, 1.66, 1.14, 1.64, 1.28, 0.92, 0.58, 0.18)
+        fuselage_ring(-0.45, 1.20, 1.62, 1.12, 1.68, 1.30, 0.94, 0.58, 0.04)
+        fuselage_ring(0.55,  1.06, 1.48, 0.98, 1.72, 1.32, 0.96, 0.60, 0.0)
+        fuselage_ring(1.65,  0.84, 1.24, 0.78, 1.62, 1.28, 0.98, 0.64, 0.0)
+        fuselage_ring(2.75,  0.58, 0.94, 0.54, 1.46, 1.22, 1.00, 0.74, 0.0)
+        fuselage_ring(3.65,  0.34, 0.62, 0.32, 1.30, 1.15, 1.00, 0.86, 0.0)
+        fuselage_ring(4.16,  0.18, 0.34, 0.16, 1.18, 1.10, 1.01, 0.94, 0.0)
+    ]
+    let body = bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+        .creased_normals(26.0)
+    m.push_mesh(body, bloodshot.Transform3D {})
+
+    // 2. Tapered swept delta airfoil wings (port & starboard, seamlessly socketed into fuselage).
+    m.push_mesh(build_swept_wing(1.0), bloodshot.Transform3D {})
+    m.push_mesh(build_swept_wing(-1.0), bloodshot.Transform3D {})
+
+    // 3. Canted vertical stern stabilizer fins flanking the Wren cradle.
+    m.push_mesh(build_canted_fin(1.0), bloodshot.Transform3D {})
+    m.push_mesh(build_canted_fin(-1.0), bloodshot.Transform3D {})
+
+    // 4. Sculpted dorsal armor spine behind cockpit + angled cheek intake fairings.
+    m.push_beveled_box(vec(0.76, 0.22, 1.12), 0.045, 2, bloodshot.Transform3D.at(vec(0.0, 1.68, 0.22)).pitch(-0.06))
+    m.push_beveled_box(vec(0.28, 0.24, 1.44), 0.04, 2, bloodshot.Transform3D.at(vec(0.88, 1.30, 1.62)).yaw(-0.26))
+    m.push_beveled_box(vec(0.28, 0.24, 1.44), 0.04, 2, bloodshot.Transform3D.at(vec(-0.88, 1.30, 1.62)).yaw(0.26))
+
+    // 5. Sleek swept sharklet wingtip stabilizer blades capping the swept wingtips (X = +-3.30).
+    m.push_mesh(build_wingtip_blade(1.0), bloodshot.Transform3D {})
+    m.push_mesh(build_wingtip_blade(-1.0), bloodshot.Transform3D {})
+    m
+}
+
+priv fn build_hull_keel() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let half_pi = std.f32.PI * 0.5
+
+    // Ventral armored smuggler belly hatch & 6 chamfered hex lock bolts (Y = 0.54).
+    m.push_beveled_aabb(vec(-0.68, 0.52, -1.05), vec(0.68, 0.60, 0.72), 0.02, 1)
+    let bolt = bloodshot.Mesh3D.hex_nut(0.095, 0.036, 0.022, 0.012)
+    for bx in [-0.58f32, 0.58f32] {
+        for bz in [-0.90f32, -0.16f32, 0.58f32] {
+            m.push_mesh(bolt, bloodshot.Transform3D.at(vec(bx, 0.52, bz)))
+        }
+    }
+
+    // Armored stern reactor bulkhead & protective arc cowling shrouds over the 3 De Laval bells.
+    m.push_beveled_box(vec(2.38, 0.72, 0.42), 0.05, 2, bloodshot.Transform3D.at(vec(0.0, 1.08, -2.98)))
+    let center_shroud = bloodshot.Mesh3D.arc_shell(bloodshot.ArcShellOptions {
+        r_inner: 0.46, r_outer: 0.53, height: 0.50, start_rad: -0.25, sweep_rad: std.f32.PI + 0.5, segments: 24
+    })
+    m.push_mesh(center_shroud, bloodshot.Transform3D.at(vec(0.0, 1.08, -3.26)).pitch(-half_pi))
+    let side_shroud = bloodshot.Mesh3D.arc_shell(bloodshot.ArcShellOptions {
+        r_inner: 0.31, r_outer: 0.37, height: 0.40, start_rad: -0.35, sweep_rad: std.f32.PI + 0.7, segments: 20
+    })
+    m.push_mesh(side_shroud, bloodshot.Transform3D.at(vec(0.96, 1.04, -3.16)).pitch(-half_pi))
+    m.push_mesh(side_shroud, bloodshot.Transform3D.at(vec(-0.96, 1.04, -3.16)).pitch(-half_pi))
+
+    // Recessed dorsal radiator louver plates (perforated_plate) on wing shoulders.
+    let louver = bloodshot.Mesh3D.perforated_plate(bloodshot.PerforatedPlateOptions {
+        width: 0.46, depth: 0.92, thickness: 0.04, margin: 0.04
+        cols: 4u32, rows: 7u32, hole_radius: 0.032, chamfer: 0.008, hole_segs: 12u32, uv_scale: 1.0
+    })
+    m.push_mesh(louver, bloodshot.Transform3D.at(vec(1.52, 1.24, -1.18)).rotated_about(vec(0.0, 0.0, 1.0), -0.14))
+    m.push_mesh(louver, bloodshot.Transform3D.at(vec(-1.52, 1.24, -1.18)).rotated_about(vec(0.0, 0.0, 1.0), 0.14))
+
+    // Asymmetric industrial character: Port ventral smuggler cargo pod + conduits.
+    m.push_beveled_box(vec(0.52, 0.38, 1.72), 0.055, 2, bloodshot.Transform3D.at(vec(-1.82, 0.78, -0.92)))
+    m.push_strut(vec(-1.35, 0.90, -0.32), vec(-1.62, 0.82, -0.32), 0.05, 0.05)
+    m.push_strut(vec(-1.35, 0.90, -1.52), vec(-1.62, 0.82, -1.52), 0.05, 0.05)
+    m.push_cable(vec(-1.34, 1.12, -0.45), vec(-1.64, 0.96, -1.32), bloodshot.CableOptions {
+        sag: 0.05, radius: 0.024, steps: 10, segments: 8
+    })
+
+    // Starboard twin countermeasure/sensor tubes under wing root.
+    m.push_tube(vec(1.78, 0.80, -0.12), vec(1.78, 0.80, -1.70), bloodshot.TubeOptions {
+        r0: 0.14, r1: 0.16, segments: 18, cap: true
+    })
+    m.push_tube(vec(2.06, 0.82, -0.36), vec(2.06, 0.82, -1.54), bloodshot.TubeOptions {
+        r0: 0.10, r1: 0.11, segments: 16, cap: true
+    })
+    m.push_strut(vec(1.36, 0.90, -0.52), vec(1.94, 0.82, -0.52), 0.05, 0.05)
+    m.push_strut(vec(1.36, 0.90, -1.38), vec(1.94, 0.82, -1.38), 0.05, 0.05)
+
+    // Forward chin sensor turret, twin defensive micro-barrels, and sleek nose pitot probe.
+    m.push_beveled_box(vec(0.42, 0.20, 0.62), 0.04, 2, bloodshot.Transform3D.at(vec(0.0, 0.72, 3.15)))
+    m.push_tube(vec(0.13, 0.72, 3.35), vec(0.13, 0.72, 4.38), bloodshot.TubeOptions {
+        r0: 0.032, r1: 0.022, segments: 12, cap: true
+    })
+    m.push_tube(vec(-0.13, 0.72, 3.35), vec(-0.13, 0.72, 4.38), bloodshot.TubeOptions {
+        r0: 0.032, r1: 0.022, segments: 12, cap: true
+    })
+    m.push_tube(vec(0.0, 1.12, 4.10), vec(0.0, 1.12, 4.62), bloodshot.TubeOptions {
+        r0: 0.022, r1: 0.008, segments: 10, cap: true
+    })
+
+    // Dorsal Wren docking cradle rails & 4 articulated magnetic clamp jaws inside the recessed bay.
+    m.push_beveled_box(vec(0.76, 0.10, 1.85), 0.02, 1, bloodshot.Transform3D.at(vec(0.0, 1.48, -1.55)))
+    m.push_strut(vec(-0.44, 1.50, -0.92), vec(-0.34, 1.76, -0.92), 0.04, 0.04)
+    m.push_strut(vec(0.44, 1.50, -0.92), vec(0.34, 1.76, -0.92), 0.04, 0.04)
+    m.push_strut(vec(-0.44, 1.50, -2.14), vec(-0.34, 1.76, -2.14), 0.04, 0.04)
+    m.push_strut(vec(0.44, 1.50, -2.14), vec(0.34, 1.76, -2.14), 0.04, 0.04)
+
+    // Sleek angled starboard communications antenna mast behind the cockpit.
+    m.push_strut(vec(0.54, 1.66, 0.34), vec(0.70, 2.34, 0.04), 0.028, 0.042)
+    m.push_beveled_box(vec(0.16, 0.09, 0.30), 0.018, 1, bloodshot.Transform3D.at(vec(0.70, 2.36, 0.04)))
+    m
+}
+
+priv fn build_hull_trim_amber() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Flush port squadron amber racing bands tucked seamlessly into the sloped hood & wings!
+    m.push_beveled_box(vec(0.12, 0.024, 1.05), 0.006, 1, bloodshot.Transform3D.at(vec(-0.14, 1.37, 3.12)).pitch(0.185))
+    m.push_beveled_box(vec(0.12, 0.024, 1.05), 0.006, 1, bloodshot.Transform3D.at(vec(0.14, 1.37, 3.12)).pitch(0.185))
+    m.push_beveled_box(vec(0.16, 0.028, 1.36), 0.008, 1, bloodshot.Transform3D.at(vec(-0.84, 1.43, 1.62)).yaw(0.26))
+    m.push_beveled_box(vec(0.84, 0.028, 0.28), 0.008, 1, bloodshot.Transform3D.at(vec(-2.18, 1.13, -1.25)).rotated_about(vec(0.0, 0.0, 1.0), 0.14).yaw(0.42))
+    m.push_mesh(build_fin_stripe(-1.0), bloodshot.Transform3D {})
+    m
+}
+
+priv fn build_hull_trim_cyan() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Flush starboard Freeport cyan racing markings & Wren cradle alignment rails!
+    m.push_beveled_box(vec(0.16, 0.028, 1.36), 0.008, 1, bloodshot.Transform3D.at(vec(0.84, 1.43, 1.62)).yaw(-0.26))
+    m.push_beveled_box(vec(0.84, 0.028, 0.28), 0.008, 1, bloodshot.Transform3D.at(vec(2.18, 1.13, -1.25)).rotated_about(vec(0.0, 0.0, 1.0), -0.14).yaw(-0.42))
+    m.push_beveled_box(vec(0.055, 0.032, 1.72), 0.008, 1, bloodshot.Transform3D.at(vec(0.44, 1.52, -1.55)))
+    m.push_beveled_box(vec(0.055, 0.032, 1.72), 0.008, 1, bloodshot.Transform3D.at(vec(-0.44, 1.52, -1.55)))
+    m.push_mesh(build_fin_stripe(1.0), bloodshot.Transform3D {})
+    m
+}
+
+priv fn build_canopy_frame() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_box(vec(1.08, 0.18, 1.76), 0.04, 2, bloodshot.Transform3D.at(vec(0.0, 1.58, 1.58)).pitch(0.08))
+
+    let fl_b = vec(-0.44, 1.56, 2.52)
+    let fr_b = vec(0.44, 1.56, 2.52)
+    let ml_b = vec(-0.56, 1.62, 1.56)
+    let mr_b = vec(0.56, 1.62, 1.56)
+    let rl_b = vec(-0.52, 1.66, 0.72)
+    let rr_b = vec(0.52, 1.66, 0.72)
+
+    let fl_t = vec(-0.30, 1.98, 1.94)
+    let fr_t = vec(0.30, 1.98, 1.94)
+    let rl_t = vec(-0.40, 2.02, 0.92)
+    let rr_t = vec(0.40, 2.02, 0.92)
+
+    let s = 0.028f32
+    m.push_strut(fl_b, fl_t, s, s)
+    m.push_strut(fr_b, fr_t, s, s)
+    m.push_strut(ml_b, fl_t, s, s)
+    m.push_strut(mr_b, fr_t, s, s)
+    m.push_strut(rl_b, rl_t, s, s)
+    m.push_strut(rr_b, rr_t, s, s)
+    m.push_strut(fl_t, fr_t, s, s)
+    m.push_strut(rl_t, rr_t, s, s)
+    m.push_strut(fl_t, rl_t, s, s)
+    m.push_strut(fr_t, rr_t, s, s)
+    m.push_beveled_box(vec(0.92, 0.34, 0.24), 0.035, 1, bloodshot.Transform3D.at(vec(0.0, 1.84, 0.80)))
+    m
+}
+
+priv fn build_canopy_glass() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let fl_b = vec(-0.43, 1.56, 2.50)
+    let fr_b = vec(0.43, 1.56, 2.50)
+    let ml_b = vec(-0.55, 1.62, 1.56)
+    let mr_b = vec(0.55, 1.62, 1.56)
+    let rl_b = vec(-0.51, 1.66, 0.76)
+    let rr_b = vec(0.51, 1.66, 0.76)
+
+    let fl_t = vec(-0.30, 1.98, 1.94)
+    let fr_t = vec(0.30, 1.98, 1.94)
+    let rl_t = vec(-0.40, 2.02, 0.92)
+    let rr_t = vec(0.40, 2.02, 0.92)
+    let z0 = bloodshot.UV3D { u: 0.0, v: 0.0 }
+    let z1 = bloodshot.UV3D { u: 1.0, v: 1.0 }
+
+    m.push_quad([fr_b, fl_b, fl_t, fr_t], z0, z1)
+    m.push_quad([fr_t, fl_t, rl_t, rr_t], z0, z1)
+    m.push_quad([mr_b, fr_b, fr_t, fr_t.lerp(rr_t, 0.02)], z0, z1)
+    m.push_quad([rr_b, mr_b, fr_t, rr_t], z0, z1)
+    m.push_quad([fl_b, ml_b, fl_t.lerp(rl_t, 0.02), fl_t], z0, z1)
+    m.push_quad([ml_b, rl_b, rl_t, fl_t], z0, z1)
+    m
+}
+
+priv fn build_cockpit_console() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_xform(vec(0.62, 0.08, 0.24), bloodshot.Transform3D.at(vec(0.0, 1.72, 2.04)).pitch(0.52), 1.0)
+    m.push_box_xform(vec(0.16, 0.04, 0.48), bloodshot.Transform3D.at(vec(0.36, 1.72, 1.54)), 1.0)
+    m.push_box_xform(vec(0.16, 0.04, 0.48), bloodshot.Transform3D.at(vec(-0.36, 1.72, 1.54)), 1.0)
+    m
+}
+
+priv fn de_laval_bell(throat_r: f32, exit_r: f32, length: f32) -> bloodshot.Mesh3D {
+    let outer_lip = exit_r + 0.042
+    let inner_lip = exit_r - 0.030
+    let mid_r = throat_r + (exit_r - throat_r) * 0.62
+    bloodshot.Mesh3D.lathe_profile([
+        prof(throat_r * 0.96, 0.0)
+        prof(throat_r * 1.16, 0.0)
+        prof(throat_r * 1.10, length * 0.16)
+        prof(mid_r * 1.05, length * 0.52)
+        prof(outer_lip, length * 0.94)
+        prof(outer_lip, length)
+        prof(inner_lip, length)
+        prof(mid_r * 0.92, length * 0.50)
+        prof(throat_r * 0.80, length * 0.14)
+        prof(0.02, length * 0.10)
+    ], bloodshot.LatheOptions { segments: 40u32, crease_deg: 32.0, arclen_uv: true, arclen_skip_caps: true })
+}
+
+priv fn build_engine_bells() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let neg_half_pi = -std.f32.PI * 0.5
+
+    let main_bell = de_laval_bell(0.26, 0.44, 0.78)
+    m.push_mesh(main_bell, bloodshot.Transform3D.at(vec(0.0, 1.08, -3.02)).pitch(neg_half_pi))
+    let main_ring = bloodshot.Mesh3D.ring(0.42, 0.49, 0.05, 0.012, 36)
+    m.push_mesh(main_ring, bloodshot.Transform3D.at(vec(0.0, 1.08, -3.54)).pitch(neg_half_pi))
+
+    let side_bell = de_laval_bell(0.18, 0.30, 0.60)
+    let side_ring = bloodshot.Mesh3D.ring(0.28, 0.34, 0.04, 0.01, 32)
+    for sx in [-0.96f32, 0.96f32] {
+        m.push_mesh(side_bell, bloodshot.Transform3D.at(vec(sx, 1.04, -2.96)).pitch(neg_half_pi))
+        m.push_mesh(side_ring, bloodshot.Transform3D.at(vec(sx, 1.04, -3.36)).pitch(neg_half_pi))
+    }
+    m
+}
+
+priv fn build_engine_core_main() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Recessed plasma throat deep inside the bell so the metallic bell lip stays clearly framed!
+    m.push_tube(vec(0.0, 1.08, -3.14), vec(0.0, 1.08, -3.44), bloodshot.TubeOptions {
+        r0: 0.21, r1: 0.29, segments: 28, cap: true
+    })
+    m
+}
+
+priv fn build_engine_core_flank() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for sx in [-0.96f32, 0.96f32] {
+        m.push_tube(vec(sx, 1.04, -3.06), vec(sx, 1.04, -3.28), bloodshot.TubeOptions {
+            r0: 0.14, r1: 0.20, segments: 24, cap: true
+        })
+    }
+    m
+}
+
+priv fn build_nav_beacon(x: f32, y: f32, z: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_mesh(bloodshot.Mesh3D.icosphere(0.075, 1), bloodshot.Transform3D.at(vec(x, y, z)))
+    m
+}
+
+priv fn build_headlights() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let lens = bloodshot.Mesh3D.disc(0.085, 16)
+    let rot = std.f32.PI * 0.5
+    m.push_mesh(lens, bloodshot.Transform3D.at(vec(-0.22, 1.04, 4.17)).pitch(rot))
+    m.push_mesh(lens, bloodshot.Transform3D.at(vec(0.22, 1.04, 4.17)).pitch(rot))
+    m
+}
+
+/// Independent parasite mini-fighter `Wren` — built in its own local space centered at origin
+/// (length 2.25 m along Z, wingspan 1.78 m along X) so it docks cleanly in Regulus's cradle
+/// and undocks & peels away freely in Shot 4!
+priv fn build_wren_hull() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+
+    // Sleek sculpted needle-dart fuselage via 6-station loft.
+    let rings = [
+        fuselage_ring(-0.98, 0.22, 0.30, 0.18, 0.18, 0.08, -0.02, -0.10, 0.0)
+        fuselage_ring(-0.45, 0.28, 0.38, 0.24, 0.24, 0.10, -0.02, -0.12, 0.0)
+        fuselage_ring(0.15,  0.24, 0.34, 0.20, 0.22, 0.09, -0.02, -0.10, 0.0)
+        fuselage_ring(0.78,  0.14, 0.22, 0.12, 0.14, 0.06, -0.01, -0.06, 0.0)
+        fuselage_ring(1.24,  0.04, 0.08, 0.04, 0.06, 0.03, -0.01, -0.03, 0.0)
+    ]
+    let body = bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+        .creased_normals(26.0)
+    m.push_mesh(body, bloodshot.Transform3D {})
+
+    // Swept razor-sharp parasite interceptor mini-wings (port & starboard).
+    for side in [-1.0f32, 1.0f32] {
+        let w0 = wing_ring(side * 0.24, 0.26, -0.84, 0.04, 0.065)
+        let w1 = wing_ring(side * 0.62, -0.12, -0.86, 0.02, 0.042)
+        let w2 = wing_ring(side * 0.92, -0.46, -0.78, -0.03, 0.022)
+        let wr: Vec<Vec<bloodshot.V3>> = if side > 0.0 { [w0, w1, w2] } else { [w2, w1, w0] }
+        let wm = bloodshot.mesh_loft(wr.view_of(), bloodshot.LoftSpec { closed_u: true, closed_v: false, cap: true })
+            .creased_normals(26.0)
+        m.push_mesh(wm, bloodshot.Transform3D {})
+    }
+
+    // Twin outboard micro-engine nacelles & tiny canted tail stabilizers.
+    for side in [-1.0f32, 1.0f32] {
+        m.push_tube(vec(side * 0.44, 0.04, 0.12), vec(side * 0.44, 0.04, -0.96), bloodshot.TubeOptions {
+            r0: 0.055, r1: 0.095, segments: 16, cap: true
+        })
+        m.push_beveled_box(vec(0.035, 0.24, 0.36), 0.008, 1, bloodshot.Transform3D.at(vec(side * 0.46, 0.18, -0.74)).rotated_about(vec(0.0, 0.0, 1.0), -side * 0.28))
+    }
+    m
+}
+
+priv fn build_wren_trim() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_box(vec(0.12, 0.03, 0.62), 0.008, 1, bloodshot.Transform3D.at(vec(0.0, 0.17, 0.56)).pitch(0.14))
+    m.push_beveled_box(vec(0.28, 0.025, 0.16), 0.006, 1, bloodshot.Transform3D.at(vec(0.58, 0.055, -0.56)).yaw(-0.55))
+    m.push_beveled_box(vec(0.28, 0.025, 0.16), 0.006, 1, bloodshot.Transform3D.at(vec(-0.58, 0.055, -0.56)).yaw(0.55))
+    m
+}
+
+priv fn build_wren_canopy() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_box(vec(0.24, 0.16, 0.66), 0.05, 2, bloodshot.Transform3D.at(vec(0.0, 0.24, 0.12)).pitch(0.12))
+    m
+}
+
+priv fn build_wren_bells() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let neg_half_pi = -std.f32.PI * 0.5
+    let bell = de_laval_bell(0.055, 0.095, 0.20)
+    m.push_mesh(bell, bloodshot.Transform3D.at(vec(-0.44, 0.04, -0.92)).pitch(neg_half_pi))
+    m.push_mesh(bell, bloodshot.Transform3D.at(vec(0.44, 0.04, -0.92)).pitch(neg_half_pi))
+    m
+}
+
+priv fn build_wren_cores() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(vec(-0.44, 0.04, -0.96), vec(-0.44, 0.04, -1.08), bloodshot.TubeOptions {
+        r0: 0.045, r1: 0.068, segments: 16, cap: true
+    })
+    m.push_tube(vec(0.44, 0.04, -0.96), vec(0.44, 0.04, -1.08), bloodshot.TubeOptions {
+        r0: 0.045, r1: 0.068, segments: 16, cap: true
+    })
+    m
+}
+
+/// One retractable landing leg whose pad underside rests at exact local Y = 0.0.
+priv fn build_gear_strut() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.22, 0.0, -0.28), vec(0.22, 0.09, 0.28), 0.02, 1)
+    m.push_tube(vec(0.0, 0.08, 0.0), vec(0.0, 0.40, -0.04), bloodshot.TubeOptions {
+        r0: 0.070, r1: 0.058, segments: 14, cap: true
+    })
+    m.push_tube(vec(0.0, 0.36, -0.04), vec(0.0, 0.66, -0.06), bloodshot.TubeOptions {
+        r0: 0.088, r1: 0.088, segments: 14, cap: true
+    })
+    m.push_strut(vec(0.0, 0.14, 0.10), vec(0.0, 0.56, -0.20), 0.030, 0.030)
+    m
+}
+
+priv fn register_ship_meshes(mut g: bloodshot.Geometry3D) -> ShipMeshes {
+    ShipMeshes {
+        hull_primary: g.add(build_hull_primary())
+        hull_keel: g.add(build_hull_keel())
+        hull_trim_amber: g.add(build_hull_trim_amber())
+        hull_trim_cyan: g.add(build_hull_trim_cyan())
+        canopy_frame: g.add(build_canopy_frame())
+        canopy_glass: g.add(build_canopy_glass())
+        cockpit_console: g.add(build_cockpit_console())
+        engine_bells: g.add(build_engine_bells())
+        engine_core_main: g.add(build_engine_core_main())
+        engine_core_flank: g.add(build_engine_core_flank())
+        nav_red: g.add(build_nav_beacon(-3.36, 0.86, -0.96))
+        nav_green: g.add(build_nav_beacon(3.36, 0.86, -0.96))
+        headlights: g.add(build_headlights())
+        wren_hull: g.add(build_wren_hull())
+        wren_trim: g.add(build_wren_trim())
+        wren_canopy: g.add(build_wren_canopy())
+        wren_bells: g.add(build_wren_bells())
+        wren_cores: g.add(build_wren_cores())
+        gear_strut: g.add(build_gear_strut())
+    }
+}
+
+/// Deterministic flight kinematics for FV Regulus-1 across all 4 shots (no Smoothstep).
+priv fn evaluate_ship_pose(t: f32) -> ShipPose {
+    // Shot 4 (t >= 7.80 s): Deep-space orbital flyby past the crescent planet (around X = +600 m).
+    if t >= 7.80 {
+        let dt = t - 7.80
+        let split_u = bloodshot.ease_at(
+            bloodshot.Ease.Bezier { x1: 0.32, y1: 0.0, x2: 0.35, y2: 1.0 },
+            ui.clamp01((t - 8.55) / 2.45),
+        )
+        let bank_u = bloodshot.ease_at(
+            bloodshot.Ease.ExpoOut,
+            ui.clamp01((t - 8.55) / 1.85),
+        )
+        // Cruise along +Z past the planet, then bank port-downward (-X, -Y) as Wren peels starboard-up!
+        // Keep split separation heroic & crisp so BOTH ships stay large and readable in frame!
+        let x = 600.0 - 9.2 * split_u * split_u
+        let y = 18.0 - 5.2 * split_u * split_u
+        let z = 14.0 * dt + 14.0 * split_u * split_u
+        let yaw = -0.30 * bank_u
+        let pitch = 0.12 * bank_u
+        let roll = 0.50 * bank_u
+        let hull = bloodshot.Transform3D.at(vec(x, y, z))
+            .yaw(yaw)
+            .pitch(pitch)
+            .rotated_about(vec(0.0, 0.0, 1.0), roll)
+        let strobe_phase = bloodshot.fract01(t * 0.85)
+        let strobe = if strobe_phase < 0.12 { 1.0 } else { 0.20 }
+        return ShipPose { hull, gear_deploy: 0.0, burn: 0.92 + 0.08 * bank_u, strobe }
+    }
+
+    // Shots 1..3 (0.00..7.80 s):
+    // Parked at (0, 0, -4.0) facing yaw = +2.40 rad (+137.5 deg) so Shot 1 camera at (+7.2, 2.4, -8.8)
+    // gets a heroic 3/4 FRONT view of cockpit, swept wings, and docked Wren with the bay opening behind!
+    // Then lifts off, retracts gear, spins 137.5 deg to yaw = 0.0 (+Z), blasts through hangar lights,
+    // and streaks out past the colossal space station!
+    let lift_u = bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.28, y1: 0.0, x2: 0.20, y2: 1.0 },
+        ui.clamp01((t - 0.85) / 1.75),
+    )
+    let turn_u = bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.42, y1: 0.0, x2: 0.18, y2: 1.0 },
+        ui.clamp01((t - 1.15) / 1.65),
+    )
+    let gear_u = bloodshot.ease_at(
+        bloodshot.Ease.CubicInOut,
+        ui.clamp01((t - 1.18) / 1.05),
+    )
+    let bay_u = bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.46, y1: 0.0, x2: 0.86, y2: 0.96 },
+        ui.clamp01((t - 2.65) / 2.35),
+    )
+    let space_u = bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.18, y1: 0.0, x2: 0.52, y2: 1.0 },
+        ui.clamp01((t - 5.00) / 2.80),
+    )
+    let bank_u = bloodshot.ease_at(
+        bloodshot.Ease.ExpoOut,
+        ui.clamp01((t - 5.10) / 2.10),
+    )
+
+    let rumble_env = ui.clamp01((t - 0.45) / 0.35) * (1.0 - ui.clamp01((t - 0.85) / 0.25))
+    let tremor_y = 0.005 * rumble_env * std.f32.sin(t * 78.0)
+
+    let x = 14.0 * space_u * space_u
+    let y = 3.45 * lift_u + 1.15 * bay_u + 12.5 * space_u + tremor_y
+    let z = -4.0 + 1.6 * turn_u + 24.9 * bay_u + 70.0 * space_u
+
+    let yaw = 2.40 * (1.0 - turn_u) + 0.28 * bank_u
+    let surge_pitch = 0.055 * ui.clamp01((t - 2.65) / 0.65) * (1.0 - ui.clamp01((t - 4.70) / 0.40))
+    let climb_pitch = -0.15 * bank_u
+    let pitch = surge_pitch + climb_pitch
+
+    let turn_roll = -0.11 * std.f32.sin(std.f32.PI * turn_u)
+    let space_roll = -0.38 * bank_u
+    let roll = turn_roll + space_roll
+
+    let hull = bloodshot.Transform3D.at(vec(x, y, z))
+        .yaw(yaw)
+        .pitch(pitch)
+        .rotated_about(vec(0.0, 0.0, 1.0), roll)
+
+    let burn_idle = 0.16 + 0.26 * ui.clamp01((t - 0.25) / 0.60)
+    let burn_lift = 0.30 * ui.clamp01((t - 0.85) / 0.55)
+    let burn_surge = 0.28 * ui.clamp01((t - 2.75) / 0.45)
+    let burn = ui.clamp01(burn_idle + burn_lift + burn_surge)
+
+    let strobe_phase = bloodshot.fract01(t * 0.85)
+    let strobe = if strobe_phase < 0.12 { 1.0 } else { 0.18 }
+
+    ShipPose { hull, gear_deploy: 1.0 - gear_u, burn, strobe }
+}
+
+/// Deterministic pose for parasite mini-fighter `Wren`:
+/// Docked tightly inside Regulus's dorsal cradle for t < 8.15 s, then detaches, ignites,
+/// and peels starboard-upward in a split formation past the crescent planet!
+priv fn evaluate_wren_pose(t: f32, ship: ShipPose) -> WrenPose {
+    let cradle = bloodshot.Transform3D.at(vec(0.0, 1.66, -1.52))
+    if t < 8.15 {
+        return WrenPose {
+            hull: ship.hull.compose(cradle)
+            burn: 0.14
+            detached: false
+        }
+    }
+
+    // Undocking sequence in Shot 4 (t in [8.15, 11.00 s]):
+    // 8.15..8.70 s: Unlocks clamps, lifts cleanly +1.45 m vertically off the dorsal cradle rails.
+    // 8.55..11.00 s: Ignites twin afterburners, rolls sharply starboard-up, climbs & streaks away!
+    let unclamp_u = bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.22, y1: 0.0, x2: 0.25, y2: 1.0 },
+        ui.clamp01((t - 8.15) / 0.60),
+    )
+    let peel_u = bloodshot.ease_at(
+        bloodshot.Ease.Bezier { x1: 0.34, y1: 0.0, x2: 0.42, y2: 1.0 },
+        ui.clamp01((t - 8.55) / 2.45),
+    )
+    let roll_u = bloodshot.ease_at(
+        bloodshot.Ease.ExpoOut,
+        ui.clamp01((t - 8.50) / 1.55),
+    )
+
+    // Base orbital cruise path matching Regulus before the split (so departure is 100% continuous!).
+    let dt = t - 7.80
+    let base_x = 600.0
+    let base_y = 18.0 + 1.66
+    let base_z = 14.0 * dt - 1.52
+
+    let x = base_x + 11.2 * peel_u * peel_u
+    let y = base_y + 1.45 * unclamp_u + 8.6 * peel_u * peel_u
+    let z = base_z + 0.65 * unclamp_u + 24.5 * peel_u * peel_u
+
+    let yaw = 0.44 * roll_u
+    let pitch = -0.30 * roll_u
+    let roll = -0.88 * roll_u
+    let hull = bloodshot.Transform3D.at(vec(x, y, z))
+        .yaw(yaw)
+        .pitch(pitch)
+        .rotated_about(vec(0.0, 0.0, 1.0), roll)
+
+    let burn = ui.clamp01(0.18 + 0.82 * ui.clamp01((t - 8.20) / 0.45))
+    WrenPose { hull, burn, detached: true }
+}
+
+priv fn pose_is_nearly_static(a: bloodshot.Transform3D, b: bloodshot.Transform3D) -> bool {
+    a.origin.distance_sq(b.origin) < 1.0e-8 &&
+        a.x.distance_sq(b.x) < 1.0e-8 &&
+        a.z.distance_sq(b.z) < 1.0e-8
+}
+
+priv fn emit_ship_part(
+    mut s: bloodshot.Scene3D,
+    mesh: bloodshot.MeshId,
+    open: bloodshot.Transform3D,
+    close: bloodshot.Transform3D,
+    mat: bloodshot.Material3D,
+    name: str,
+) {
+    if pose_is_nearly_static(open, close) {
+        s.instance(mesh, open, mat)
+    } else {
+        s.moving_instance_trs(mesh, open, close, mat)
+    }
+    s.set_instance_name(name)
+}
+
+priv fn gear_local_transform(anchor: bloodshot.V3, deploy: f32) -> bloodshot.Transform3D {
+    let retract = 1.0 - deploy
+    let offset = vec(anchor.x, anchor.y + 0.58 * retract, anchor.z - 0.14 * retract)
+    bloodshot.Transform3D.at(offset).pitch(-0.78 * retract)
+}
+
+priv fn emit_ship_and_wren(
+    mut s: bloodshot.Scene3D,
+    meshes: ShipMeshes,
+    assets: StationAssets,
+    open: ShipPose,
+    close: ShipPose,
+    wren_open: WrenPose,
+    wren_close: WrenPose,
+    thruster_gain: f32,
+) {
+    let hull_mat = bloodshot.Material3D {
+        albedo: vec(0.95, 0.97, 1.0), metallic: 0.72, roughness: 0.85
+        base_ior: 1.52, clearcoat: 0.14, coat_roughness: 0.26
+        albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
+        normal_map: assets.hull_normal, normal_strength: 0.85, uv_scale: 1.0
+    }
+    let keel_mat = bloodshot.Material3D {
+        albedo: vec(0.30, 0.33, 0.38), metallic: 0.85, roughness: 0.70
+        base_ior: 1.50, albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
+        normal_map: assets.hull_normal, normal_strength: 0.65, uv_scale: 1.35
+    }
+    let amber_mat = bloodshot.Material3D {
+        albedo: bloodshot.V3.srgb(244u8, 166u8, 32u8), metallic: 0.12, roughness: 0.32
+        clearcoat: 0.40, coat_roughness: 0.18
+    }
+    let cyan_mat = bloodshot.Material3D {
+        albedo: bloodshot.V3.srgb(28u8, 214u8, 242u8), metallic: 0.14, roughness: 0.30
+        clearcoat: 0.42, coat_roughness: 0.18
+    }
+    let bell_mat = bloodshot.Material3D {
+        albedo: vec(0.22, 0.23, 0.28), metallic: 0.96, roughness: 0.26
+        anisotropy: -0.55
+    }
+    let frame_mat = bloodshot.Material3D {
+        albedo: vec(0.14, 0.16, 0.19), metallic: 0.88, roughness: 0.28
+    }
+    let glass_mat = bloodshot.Material3D {
+        albedo: vec(0.28, 0.52, 0.74), metallic: 0.0, roughness: 0.022
+        ior: 1.54, transmission: 0.88, thin_thickness: 0.025
+        specular_weight: 1.0, transparent_shadows: true
+        emission: vec(0.03, 0.08, 0.14)
+    }
+    let console_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(2.8, 1.4, 0.35)
+    }
+
+    // Controlled molten-amber idle -> blazing cyan-white ion burn (keeps De Laval bell lip crisp!).
+    let b = open.burn
+    let g = thruster_gain
+    let main_glow = vec(
+        (2.8 + 12.0 * b) * g,
+        (0.95 + 22.0 * b * b) * g,
+        (0.22 + 38.0 * b * b) * g,
+    )
+    let flank_glow = vec(
+        (3.2 + 15.0 * b) * g,
+        (1.2 + 13.0 * b) * g,
+        (0.28 + 20.0 * b * b) * g,
+    )
+    let main_core_mat = bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: main_glow }
+    let flank_core_mat = bloodshot.Material3D { albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0, emission: flank_glow }
+
+    let red_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(16.0 * open.strobe, 0.7 * open.strobe, 0.3 * open.strobe)
+    }
+    let green_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(0.5 * open.strobe, 15.0 * open.strobe, 4.0 * open.strobe)
+    }
+    let head_on = ui.clamp01((open.burn - 0.36) / 0.25)
+    let head_mat = bloodshot.Material3D {
+        albedo: vec(0.18, 0.22, 0.26), metallic: 0.5, roughness: 0.2
+        emission: vec(11.0 * head_on, 12.5 * head_on, 15.0 * head_on)
+    }
+
+    // Parasite mini-fighter Wren materials (bright pearl titanium + warm amber chevron + active cyan-gold cores).
+    let wren_hull_mat = bloodshot.Material3D {
+        albedo: vec(1.0, 0.99, 0.97), metallic: 0.56, roughness: 0.58
+        clearcoat: 0.28, coat_roughness: 0.20
+        albedo_map: assets.hull_albedo, normal_map: assets.hull_normal, normal_strength: 0.50, uv_scale: 1.8
+    }
+    let wren_canopy_mat = bloodshot.Material3D {
+        albedo: vec(0.05, 0.12, 0.20), metallic: 0.18, roughness: 0.05
+        clearcoat: 0.90, coat_roughness: 0.04, base_ior: 1.56
+    }
+    let wb = wren_open.burn
+    let wren_core_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(
+            (2.2 + 20.0 * wb) * g,
+            (0.9 + 18.0 * wb * wb) * g,
+            (0.2 + 34.0 * wb * wb) * g,
+        )
+    }
+
+    let h0 = open.hull
+    let h1 = close.hull
+    emit_ship_part(mut s, meshes.hull_primary, h0, h1, hull_mat, "FV_Regulus_1_Hull")
+    emit_ship_part(mut s, meshes.hull_keel, h0, h1, keel_mat, "FV_Regulus_1_Keel")
+    emit_ship_part(mut s, meshes.hull_trim_amber, h0, h1, amber_mat.clone(), "FV_Regulus_1_Trim_Amber")
+    emit_ship_part(mut s, meshes.hull_trim_cyan, h0, h1, cyan_mat, "FV_Regulus_1_Trim_Cyan")
+    emit_ship_part(mut s, meshes.canopy_frame, h0, h1, frame_mat.clone(), "FV_Regulus_1_Canopy_Frame")
+    emit_ship_part(mut s, meshes.canopy_glass, h0, h1, glass_mat, "FV_Regulus_1_Canopy_Glass")
+    emit_ship_part(mut s, meshes.cockpit_console, h0, h1, console_mat, "FV_Regulus_1_Cockpit_Console")
+    emit_ship_part(mut s, meshes.engine_bells, h0, h1, bell_mat.clone(), "FV_Regulus_1_Engine_Bells")
+    emit_ship_part(mut s, meshes.engine_core_main, h0, h1, main_core_mat, "FV_Regulus_1_Core_Main")
+    emit_ship_part(mut s, meshes.engine_core_flank, h0, h1, flank_core_mat, "FV_Regulus_1_Core_Flank")
+    emit_ship_part(mut s, meshes.nav_red, h0, h1, red_mat, "FV_Regulus_1_Nav_Port")
+    emit_ship_part(mut s, meshes.nav_green, h0, h1, green_mat, "FV_Regulus_1_Nav_Starboard")
+    emit_ship_part(mut s, meshes.headlights, h0, h1, head_mat, "FV_Regulus_1_Headlights")
+
+    let w0 = wren_open.hull
+    let w1 = wren_close.hull
+    emit_ship_part(mut s, meshes.wren_hull, w0, w1, wren_hull_mat, "Wren_Fighter_Hull")
+    emit_ship_part(mut s, meshes.wren_trim, w0, w1, amber_mat, "Wren_Fighter_Trim")
+    emit_ship_part(mut s, meshes.wren_canopy, w0, w1, wren_canopy_mat, "Wren_Fighter_Canopy")
+    emit_ship_part(mut s, meshes.wren_bells, w0, w1, bell_mat, "Wren_Fighter_Bells")
+    emit_ship_part(mut s, meshes.wren_cores, w0, w1, wren_core_mat, "Wren_Fighter_Cores")
+
+    if open.gear_deploy > 0.02 || close.gear_deploy > 0.02 {
+        let anchors = [
+            vec(0.0, 0.0, 2.25)
+            vec(-1.38, 0.0, -1.62)
+            vec(1.38, 0.0, -1.62)
+        ]
+        let names = ["FV_Regulus_1_Gear_Nose", "FV_Regulus_1_Gear_Port", "FV_Regulus_1_Gear_Starboard"]
+        for i in 0..3 {
+            let g0 = h0.compose(gear_local_transform(anchors[i], open.gear_deploy))
+            let g1 = h1.compose(gear_local_transform(anchors[i], close.gear_deploy))
+            emit_ship_part(mut s, meshes.gear_strut, g0, g1, frame_mat.clone(), names[i])
+        }
+    }
+}
