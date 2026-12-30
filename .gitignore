@@ -19,3 +19,5 @@ assets/instruments/*
 .DS_Store
 __pycache__/
 .toolchain/
+
+!docs/images/*.png
