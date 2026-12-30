@@ -21,3 +21,4 @@ __pycache__/
 .toolchain/
 
 !docs/images/*.png
+!src/examples/flagship/intro/assets/*.png
