@@ -94,6 +94,13 @@ priv fn build_aegis_frame() -> bloodshot.Mesh3D {
             m.push_tube(vec(bx - 0.55, 5.6, tz), vec(bx - 0.55, 5.6, tz + 4.2), bloodshot.TubeOptions { r0: 0.20, r1: 0.14, segments: 8, cap: true })
             m.push_tube(vec(bx + 0.55, 5.6, tz), vec(bx + 0.55, 5.6, tz + 4.2), bloodshot.TubeOptions { r0: 0.20, r1: 0.14, segments: 8, cap: true })
         }
+        // Heavy external industrial conduits, armor ribs & heat-radiator fins along each catamaran boom!
+        m.push_tube(vec(side * 16.4, 3.6, -24.0), vec(side * 16.4, 3.6, 20.0), bloodshot.TubeOptions { r0: 0.34, r1: 0.30, segments: 10, cap: true })
+        m.push_tube(vec(side * 8.4, -3.4, -22.0), vec(side * 8.4, -3.4, 24.0), bloodshot.TubeOptions { r0: 0.30, r1: 0.28, segments: 10, cap: true })
+        for rz in [-26.0f32, -16.0f32, -2.0f32, 14.0f32, 28.0f32] {
+            m.push_beveled_aabb(vec(bx - 4.45, 4.65, rz - 0.85), vec(bx + 4.45, 5.25, rz + 0.85), 0.14, 1)
+            m.push_beveled_aabb(vec(bx - 4.45, -5.05, rz - 0.85), vec(bx + 4.45, -4.45, rz + 0.85), 0.14, 1)
+        }
     }
 
     // Starboard Command Pylon tall comms mast & rotating cylindrical sensor array.
@@ -329,19 +336,28 @@ priv fn emit_approach_fleet(
 ) {
     let dt = (t_film - 6.00) * 0.28
     let titan_mat = bloodshot.Material3D {
-        albedo: vec(0.62, 0.68, 0.76), metallic: 0.52, roughness: 0.46
-        clearcoat: 0.26, coat_roughness: 0.16, specular_aa: 0.75
+        albedo: vec(0.62, 0.68, 0.76), metallic: 0.56, roughness: 0.54
+        clearcoat: 0.26, coat_roughness: 0.18, specular_aa: 0.74
         albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
-        normal_map: assets.hull_normal, normal_strength: 0.74
-        ao_map: assets.hull_ao, ao_strength: 0.80, uv_scale: 0.14
+        normal_map: assets.hull_normal, normal_strength: 1.05
+        ao_map: assets.hull_ao, ao_strength: 0.90
+        height_map: assets.hull_height, height_scale: 0.018, uv_scale: 0.34
     }
     let slate_mat = bloodshot.Material3D {
-        albedo: vec(0.15, 0.20, 0.28), metallic: 0.70, roughness: 0.44
-        specular_aa: 0.75
+        albedo: vec(0.18, 0.23, 0.31), metallic: 0.72, roughness: 0.52
+        specular_aa: 0.74
+        albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
+        normal_map: assets.hull_normal, normal_strength: 0.95
+        ao_map: assets.hull_ao, ao_strength: 0.85
+        height_map: assets.hull_height, height_scale: 0.016, uv_scale: 0.45
     }
     let crimson_mat = bloodshot.Material3D {
-        albedo: bloodshot.V3.srgb(230u8, 57u8, 86u8), metallic: 0.16, roughness: 0.34
-        clearcoat: 0.38, coat_roughness: 0.20
+        albedo: bloodshot.V3.srgb(230u8, 57u8, 86u8), metallic: 0.20, roughness: 0.42
+        clearcoat: 0.34, coat_roughness: 0.22
+        roughness_map: assets.hull_rough
+        normal_map: assets.hull_normal, normal_strength: 0.85
+        ao_map: assets.hull_ao, ao_strength: 0.80
+        height_map: assets.hull_height, height_scale: 0.012, uv_scale: 0.38
     }
     let win_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
@@ -424,22 +440,31 @@ priv fn emit_attacking_fleet(
     shutter_s: f32,
 ) {
     let dt = if t_film > 24.00 { (t_film - 24.00) * 0.52 } else { (t_film - 24.00) * 0.30 }
-    // Clean Frontier Titan-Grey / Steel-Blue livery with crisp POM/AO panel lines & clearcoat!
+    // Heavy bolted CPC warship armor with deep POM panel relief, AO seams & rough steel wear!
     let titan_mat = bloodshot.Material3D {
-        albedo: vec(0.62, 0.68, 0.76), metallic: 0.54, roughness: 0.44
-        clearcoat: 0.28, coat_roughness: 0.16, specular_aa: 0.72
+        albedo: vec(0.62, 0.68, 0.76), metallic: 0.56, roughness: 0.54
+        clearcoat: 0.28, coat_roughness: 0.18, specular_aa: 0.74
         albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
-        normal_map: assets.hull_normal, normal_strength: 0.78
-        ao_map: assets.hull_ao, ao_strength: 0.80, uv_scale: 0.14
+        normal_map: assets.hull_normal, normal_strength: 1.05
+        ao_map: assets.hull_ao, ao_strength: 0.90
+        height_map: assets.hull_height, height_scale: 0.018, uv_scale: 0.34
     }
     let slate_mat = bloodshot.Material3D {
-        albedo: vec(0.15, 0.20, 0.28), metallic: 0.70, roughness: 0.44
-        specular_aa: 0.75
+        albedo: vec(0.18, 0.23, 0.31), metallic: 0.72, roughness: 0.52
+        specular_aa: 0.74
+        albedo_map: assets.hull_albedo, roughness_map: assets.hull_rough
+        normal_map: assets.hull_normal, normal_strength: 0.95
+        ao_map: assets.hull_ao, ao_strength: 0.85
+        height_map: assets.hull_height, height_scale: 0.016, uv_scale: 0.45
     }
-    // Signature CPC Customs Enforcement Crimson (`#E63956` from `factions.json`).
+    // Signature CPC Customs Enforcement Crimson (`#E63956` from `factions.json`) with POM armor seams!
     let crimson_mat = bloodshot.Material3D {
-        albedo: bloodshot.V3.srgb(230u8, 57u8, 86u8), metallic: 0.16, roughness: 0.34
-        clearcoat: 0.38, coat_roughness: 0.20
+        albedo: bloodshot.V3.srgb(230u8, 57u8, 86u8), metallic: 0.20, roughness: 0.42
+        clearcoat: 0.34, coat_roughness: 0.22
+        roughness_map: assets.hull_rough
+        normal_map: assets.hull_normal, normal_strength: 0.85
+        ao_map: assets.hull_ao, ao_strength: 0.80
+        height_map: assets.hull_height, height_scale: 0.012, uv_scale: 0.38
     }
     let win_mat = bloodshot.Material3D {
         albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
