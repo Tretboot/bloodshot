@@ -19,7 +19,8 @@ param(
     [string]$WgpuSha256 = '',
     [switch]$NoPkg,
     [switch]$Force,
-    [switch]$SkipVerify
+    [switch]$SkipVerify,
+    [switch]$BaselineCpu
 )
 
 $ErrorActionPreference = 'Stop'
@@ -189,13 +190,15 @@ function ConvertTo-PosixPath([string]$p) {
     return $slash
 }
 
+# Windows 10 1803+ ships tar.exe and curl.exe in System32; older or trimmed images
+# may lack them, so name the fix instead of only the missing tool.
 $TarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
 if (-not (Test-Path -LiteralPath $TarExe)) {
-    throw "windows-setup: missing $TarExe (required to extract .zip and .tar.gz archives)"
+    throw "windows-setup: missing $TarExe (required to extract .zip and .tar.gz archives). Fix: Windows 10 1803+ ships tar.exe; on older or trimmed images enable it via Settings > Optional Features, or install Git for Windows and re-run."
 }
 $CurlExe = Find-First @((Join-Path $env:SystemRoot 'System32\curl.exe'), 'curl.exe')
 if (-not $CurlExe) {
-    throw 'windows-setup: curl.exe not found'
+    throw 'windows-setup: curl.exe not found. Fix: Windows 10 1803+ ships curl.exe; on older images install curl (e.g. winget install curl.curl) or Git for Windows, then re-run.'
 }
 
 function Quote-Ps([string]$s) {
@@ -460,7 +463,7 @@ if (-not $clang) {
     if ($vsClang.Count -gt 0) { $clang = $vsClang[0].FullName }
 }
 if (-not $clang) { $clang = Find-First @('clang.exe') }
-if (-not $clang) { throw 'windows-setup: clang.exe not found (install LLVM 19+ or set BLOOD_CC)' }
+if (-not $clang) { throw 'windows-setup: clang.exe not found. Fix: install LLVM 19+ (e.g. winget install LLVM.LLVM) or set BLOOD_CC to clang.exe.' }
 $clangBin = Split-Path -Parent $clang
 $verText = (Invoke-NativeCapture $clang @('--version')).Text
 if ($verText -notmatch 'clang version (\d+)\.(\d+)') { throw "windows-setup: cannot read clang version: $verText" }
@@ -520,7 +523,7 @@ if (-not [string]::IsNullOrWhiteSpace($MsvcDir)) {
             'C:\Program Files (x86)\Microsoft Visual Studio\2026\BuildTools'
         ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     }
-    if (-not $vsRoot) { throw 'windows-setup: Visual Studio C++ Build Tools not found (pass -MsvcDir or set VCToolsInstallDir)' }
+    if (-not $vsRoot) { throw 'windows-setup: Visual Studio C++ Build Tools not found. Fix: install Visual Studio 2022 Build Tools with the "Desktop development with C++" workload, or pass -MsvcDir / set VCToolsInstallDir.' }
     $msvcVers = @(Get-ChildItem (Join-Path $vsRoot 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue |
         Sort-Object { [version]($_.Name -replace '[^0-9.].*$', '') } -Descending)
     if ($msvcVers.Count -eq 0) { throw "windows-setup: no MSVC toolset under $vsRoot\VC\Tools\MSVC" }
@@ -591,6 +594,86 @@ $LibList = @(
     (Join-Path $sdkLibBase "$sdkv\um\x64")
 ) -join ';'
 Ok "Windows SDK $sdkv -> $sdkIncBase\$sdkv"
+
+# --------------------------------------------------------- host CPU ISA probe
+# Blood 0.0.23 defaults to -march=x86-64-v3 (AVX2/FMA/BMI2/F16C/MOVBE/LZCNT).
+# Probe CPUID + XCR0 once so pre-x86-64-v3 hosts default to BLOOD_CPU=generic
+# across env.ps1, env.sh, bloodshot.cmd, view, measure, and package-cli.sh.
+Step 'Checking host CPU x86-64-v3 support'
+$cpuV3Status = 'unknown'
+$cpuProbeSrc = Join-Path $Src 'cpu_v3check.c'
+$cpuProbeExe = Join-Path $Win 'cpu-v3check.exe'
+$cpuCacheFile = Join-Path $Win '.cpu-x86-64-v3'
+$cpuProbeCode = @'
+#include <intrin.h>
+#include <stdio.h>
+int main(void) {
+  int r[4] = {0};
+  __cpuid(r, 0);
+  if ((unsigned)r[0] < 7u) { puts("no"); return 0; }
+  __cpuid(r, 1);
+  const unsigned need1 =
+      (1u << 0) | (1u << 9) | (1u << 12) | (1u << 13) | (1u << 19) |
+      (1u << 20) | (1u << 22) | (1u << 23) | (1u << 27) | (1u << 28) |
+      (1u << 29);
+  if (((unsigned)r[2] & need1) != need1) { puts("no"); return 0; }
+  if ((_xgetbv(0) & 0x6ull) != 0x6ull) { puts("no"); return 0; }
+  __cpuidex(r, 7, 0);
+  const unsigned need7 = (1u << 3) | (1u << 5) | (1u << 8);
+  if (((unsigned)r[1] & need7) != need7) { puts("no"); return 0; }
+  __cpuid(r, (int)0x80000000u);
+  if ((unsigned)r[0] < 0x80000001u) { puts("no"); return 0; }
+  __cpuid(r, (int)0x80000001u);
+  puts(((unsigned)r[2] & (1u << 5)) ? "yes" : "no");
+  return 0;
+}
+'@
+Write-Utf8Lf $cpuProbeSrc $cpuProbeCode
+$cpuHadInc   = Test-Path -LiteralPath 'Env:INCLUDE'
+$cpuOldInc   = $env:INCLUDE
+$cpuHadLib   = Test-Path -LiteralPath 'Env:LIB'
+$cpuOldLib   = $env:LIB
+$cpuHadPath  = Test-Path -LiteralPath 'Env:PATH'
+$cpuOldPath  = $env:PATH
+$cpuHadLink  = Test-Path -LiteralPath 'Env:LINK'
+$cpuOldLink  = $env:LINK
+$cpuHadULink = Test-Path -LiteralPath 'Env:_LINK_'
+$cpuOldULink = $env:_LINK_
+try {
+    $env:INCLUDE = $IncludeList
+    $env:LIB = $LibList
+    $env:PATH = "$clangBin;$cpuOldPath"
+    if ($cpuHadLink)  { Remove-Item -LiteralPath 'Env:LINK'   -ErrorAction SilentlyContinue }
+    if ($cpuHadULink) { Remove-Item -LiteralPath 'Env:_LINK_' -ErrorAction SilentlyContinue }
+    $ccRes = Invoke-NativeCapture $clang @(
+        '--target=x86_64-pc-windows-msvc', '-std=c23', '-O1',
+        '-fuse-ld=lld', '-fms-runtime-lib=dll', $cpuProbeSrc, '-o', $cpuProbeExe
+    )
+    if ($ccRes.ExitCode -eq 0 -and (Test-Path -LiteralPath $cpuProbeExe)) {
+        $runRes = Invoke-NativeCapture $cpuProbeExe
+        $val = $runRes.Text.Trim()
+        if ($runRes.ExitCode -eq 0 -and ($val -eq 'yes' -or $val -eq 'no')) {
+            $cpuV3Status = $val
+            Write-Utf8Lf $cpuCacheFile $cpuV3Status
+        }
+    }
+} finally {
+    Set-OrRemoveEnv 'INCLUDE' $cpuOldInc   $cpuHadInc
+    Set-OrRemoveEnv 'LIB'     $cpuOldLib   $cpuHadLib
+    Set-OrRemoveEnv 'PATH'    $cpuOldPath  $cpuHadPath
+    Set-OrRemoveEnv 'LINK'    $cpuOldLink  $cpuHadLink
+    Set-OrRemoveEnv '_LINK_'  $cpuOldULink $cpuHadULink
+}
+$useBaselineCpu = [bool]($BaselineCpu -or ($env:BLOODSHOT_BASELINE_CPU -eq '1') -or (($env:BLOODSHOT_BASELINE_CPU -ne '0') -and ($cpuV3Status -eq 'no')))
+if ($BaselineCpu) {
+    Ok "CPU x86-64-v3: $cpuV3Status (-BaselineCpu requested -> defaulting BLOOD_CPU=generic)"
+} elseif ($cpuV3Status -eq 'no') {
+    Ok 'CPU x86-64-v3: absent -> defaulting BLOOD_CPU=generic (baseline x86-64; stock std-store works as-is)'
+} elseif ($cpuV3Status -eq 'yes') {
+    Ok 'CPU x86-64-v3: supported (using default -march=x86-64-v3)'
+} else {
+    Warn 'CPU x86-64-v3 probe inconclusive; keeping default toolchain (set BLOOD_CPU=generic if executables exit 0xC000001D)'
+}
 
 # ----------------------------------------------------------------- wgpu-native
 Step "Installing wgpu-native $WgpuVersion"
@@ -1075,6 +1158,11 @@ $qCxxPs      = Quote-Ps $cxx
 $qIncPs      = Quote-Ps $IncludeList
 $qLibPs      = Quote-Ps $LibList
 
+$psCpuLines = if ($useBaselineCpu) {
+    "`nif (-not `$env:BLOOD_CPU)            { `$env:BLOOD_CPU            = 'generic' }`nif (-not `$env:BLOOD_TEST_TIMEOUT_MS){ `$env:BLOOD_TEST_TIMEOUT_MS = '180000' }"
+} else {
+    "`nif (`$env:BLOODSHOT_BASELINE_CPU -eq '1' -and -not `$env:BLOOD_CPU) { `$env:BLOOD_CPU = 'generic' }"
+}
 $ps1 = @"
 # Generated by scripts/windows-setup.ps1. Re-run that script to refresh; do not edit.
 # Usage: . .\target\win\env.ps1
@@ -1084,7 +1172,7 @@ if ((`";`$env:PATH;`").IndexOf(`";`" + $qClangBinPs + `";`", [System.StringCompa
 if ((`";`$env:PATH;`").IndexOf(`";`$BloodWin\bin;`", [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { `$env:PATH = "`$BloodWin\bin;" + `$env:PATH }
 if (-not `$env:BLOOD_BIN)       { `$env:BLOOD_BIN       = "`$BloodWin\bin\blood.exe" }
 if (-not `$env:BLOOD_STD_STORE) { `$env:BLOOD_STD_STORE = "`$BloodWin\std-store" }
-if (-not `$env:BLOOD_CC)        { `$env:BLOOD_CC        = $qClangPs }
+if (-not `$env:BLOOD_CC)        { `$env:BLOOD_CC        = $qClangPs }$psCpuLines
 `$env:CC                    = $qClangPs
 `$env:CXX                   = $qCxxPs
 `$env:INCLUDE               = $qIncPs
@@ -1115,6 +1203,11 @@ $qBloodCcSh    = Quote-Sh $clang
 $qIncSh        = Quote-Sh $IncludeList
 $qLibSh        = Quote-Sh $LibList
 
+$shCpuLines = if ($useBaselineCpu) {
+    "`nif [ -z `"`${BLOOD_CPU:-}`" ]; then export BLOOD_CPU='generic'; fi`nif [ -z `"`${BLOOD_TEST_TIMEOUT_MS:-}`" ]; then export BLOOD_TEST_TIMEOUT_MS='180000'; fi"
+} else {
+    "`nif [ `"`${BLOODSHOT_BASELINE_CPU:-0}`" = `"1`" ] && [ -z `"`${BLOOD_CPU:-}`" ]; then export BLOOD_CPU='generic'; fi"
+}
 $sh = @"
 # Generated by scripts/windows-setup.ps1. Re-run that script to refresh; do not edit.
 # Usage (Git Bash):  source target/win/env.sh
@@ -1126,7 +1219,7 @@ case ":`$PATH:" in *":`${_blood_clang_bin}:"*) ;; *) export PATH="`${_blood_clan
 case ":`$PATH:" in *":`${_blood_win}/bin:"*) ;; *) export PATH="`${_blood_win}/bin:`$PATH" ;; esac
 if [ -z "`${BLOOD_BIN:-}" ]; then export BLOOD_BIN="`$_blood_win/bin/blood.exe"; fi
 if [ -z "`${BLOOD_STD_STORE:-}" ]; then export BLOOD_STD_STORE="`$_blood_win_w\\std-store"; fi
-if [ -z "`${BLOOD_CC:-}" ]; then export BLOOD_CC=$qBloodCcSh; fi
+if [ -z "`${BLOOD_CC:-}" ]; then export BLOOD_CC=$qBloodCcSh; fi$shCpuLines
 export CC=$qClangSh
 export CXX=$qCxxSh
 export INCLUDE=$qIncSh
@@ -1261,7 +1354,12 @@ int main(void) {
 
 Step 'Environment ready'
 Write-Host ''
-Write-Host "  PowerShell : . $(Join-Path $Win 'env.ps1')"
+Write-Host "  PowerShell : . $(Join-Path $Win 'env.ps1')   (if scripts are blocked: Set-ExecutionPolicy -Scope Process Bypass)"
 Write-Host "  Git Bash   : source target/win/env.sh"
-Write-Host "  then       : .\scripts\bloodshot.cmd help"
+Write-Host "  then       : .\scripts\bloodshot.cmd verify copper_relay"
+if ($useBaselineCpu) {
+    Write-Host ''
+    Write-Host '  Baseline x86-64 mode is active (BLOOD_CPU=generic): no extra std-store' -ForegroundColor Green
+    Write-Host '  rebuild is needed. Override with BLOOD_CPU=x86-64-v2 (SSE4.2 CPUs) if desired.' -ForegroundColor Green
+}
 Write-Host ''

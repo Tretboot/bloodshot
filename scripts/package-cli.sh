@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and stamp the standalone Bloodshot CLI binary (or Windows .zip bundle) for release.
-# Usage: bash scripts/package-cli.sh --target macos-arm64|linux-x64|windows-x64 --version <ver> --channel <ch> --out <path>
+# Usage: bash scripts/package-cli.sh --target macos-arm64|linux-x64|windows-x64 --version <ver> --channel <ch> --out <path> [--baseline-cpu]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,6 +8,7 @@ TARGET=""
 VERSION=""
 CHANNEL="dev"
 OUT=""
+BASELINE_CPU=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -15,6 +16,7 @@ while [[ $# -gt 0 ]]; do
     --version) VERSION="${2:?}"; shift 2 ;;
     --channel) CHANNEL="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
+    --baseline-cpu) BASELINE_CPU=1; shift ;;
     *) echo "package-cli.sh: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -45,6 +47,10 @@ if [[ "$TARGET" == "windows-x64" ]]; then
 
   CALLER_BLOOD_BIN="${BLOOD_BIN:-}"
   CALLER_BLOOD_STD_STORE="${BLOOD_STD_STORE:-}"
+  CALLER_BLOOD_CPU="${BLOOD_CPU:-}"
+  if [[ $BASELINE_CPU == 1 ]]; then
+    export BLOODSHOT_BASELINE_CPU=1
+  fi
   if [[ ! -f "$ROOT/target/win/env.sh" ]]; then
     PS_EXE=""
     if command -v pwsh.exe >/dev/null 2>&1; then
@@ -61,8 +67,14 @@ if [[ "$TARGET" == "windows-x64" ]]; then
   source "$ROOT/target/win/env.sh"
   [[ -n "$CALLER_BLOOD_BIN" ]] && export BLOOD_BIN="$CALLER_BLOOD_BIN"
   [[ -n "$CALLER_BLOOD_STD_STORE" ]] && export BLOOD_STD_STORE="$CALLER_BLOOD_STD_STORE"
+  [[ -n "$CALLER_BLOOD_CPU" ]] && export BLOOD_CPU="$CALLER_BLOOD_CPU"
   WINDOWS=1
   BIN_SUFFIX=".exe"
+  if [[ -f "$ROOT/scripts/lib/cpu.sh" ]]; then
+    # shellcheck source=scripts/lib/cpu.sh
+    source "$ROOT/scripts/lib/cpu.sh"
+    bs_apply_baseline_cpu "$CALLER_BLOOD_CPU"
+  fi
   # shellcheck source=scripts/resolve-blood.sh
   source "$ROOT/scripts/resolve-blood.sh"
   [[ -x "$BLOOD" ]] || { echo "package-cli.sh: Blood compiler not found at $BLOOD" >&2; exit 1; }
@@ -90,6 +102,9 @@ else
 fi
 
 if [[ "$TARGET" == linux-* ]]; then
+  if [[ $BASELINE_CPU == 1 && -z "${BLOOD_CPU:-}" ]]; then
+    export BLOOD_CPU="generic"
+  fi
   # shellcheck source=scripts/lib/wgpu.sh
   source "$ROOT/scripts/lib/wgpu.sh"
 fi
