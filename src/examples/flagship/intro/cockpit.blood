@@ -170,59 +170,80 @@ priv fn build_canopy_frame_hinged() -> bloodshot.Mesh3D {
     let p = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
     let m = bloodshot.Mesh3D {}
 
-    let fl_b = vec(-0.44, 1.54, 2.52).sub(p)
-    let fr_b = vec(0.44, 1.54, 2.52).sub(p)
-    let ml_b = vec(-0.56, 1.60, 1.56).sub(p)
-    let mr_b = vec(0.56, 1.60, 1.56).sub(p)
-    let rl_b = vec(-0.52, 1.64, 0.72).sub(p)
-    let rr_b = vec(0.52, 1.64, 0.72).sub(p)
+    // Contoured sill rail hugging the flared chassis coaming + arched front/mid/rear roof bows!
+    let fl_b = vec(-0.45, 1.54, 2.50).sub(p)
+    let fm_b = vec( 0.0,  1.56, 2.58).sub(p)
+    let fr_b = vec( 0.45, 1.54, 2.50).sub(p)
+    let ml_b = vec(-0.57, 1.60, 1.58).sub(p)
+    let mr_b = vec( 0.57, 1.60, 1.58).sub(p)
+    let rl_b = vec(-0.54, 1.64, 0.78).sub(p)
+    let rr_b = vec( 0.54, 1.64, 0.78).sub(p)
 
-    let fl_t = vec(-0.32, 2.08, 1.96).sub(p)
-    let fr_t = vec(0.32, 2.08, 1.96).sub(p)
-    let rl_t = vec(-0.42, 2.12, 0.92).sub(p)
-    let rr_t = vec(0.42, 2.12, 0.92).sub(p)
+    let fl_t = vec(-0.31, 2.06, 1.94).sub(p)
+    let fm_t = vec( 0.0,  2.14, 1.99).sub(p)
+    let fr_t = vec( 0.31, 2.06, 1.94).sub(p)
+    let rl_t = vec(-0.41, 2.10, 0.88).sub(p)
+    let rm_t = vec( 0.0,  2.18, 0.90).sub(p)
+    let rr_t = vec( 0.41, 2.10, 0.88).sub(p)
 
-    let s = 0.020f32
+    let s = 0.022f32
     let segs = [
-        (fl_b, fr_b), (fl_b, ml_b), (ml_b, rl_b), (fr_b, mr_b), (mr_b, rr_b)
+        (fl_b, fm_b), (fm_b, fr_b), (fl_b, ml_b), (ml_b, rl_b), (fr_b, mr_b), (mr_b, rr_b)
         (fl_b, fl_t), (fr_b, fr_t), (ml_b, fl_t), (mr_b, fr_t), (rl_b, rl_t), (rr_b, rr_t)
-        (fl_t, fr_t), (rl_t, rr_t), (fl_t, rl_t), (fr_t, rr_t)
+        (fl_t, fm_t), (fm_t, fr_t), (rl_t, rm_t), (rm_t, rr_t), (fl_t, rl_t), (fr_t, rr_t)
     ]
     for (a, b) in segs {
         m.push_tube(a, b, bloodshot.TubeOptions { r0: s, r1: s, segments: 12, cap: true })
     }
-    let joint = bloodshot.Mesh3D.icosphere(s * 1.18, 2)
-    for jp in [fl_b, fr_b, ml_b, mr_b, rl_b, rr_b, fl_t, fr_t, rl_t, rr_t] {
+    // Rounded sculpted knuckle fairings sealing every arch junction smoothly.
+    let joint = bloodshot.Mesh3D.icosphere(s * 1.22, 2)
+    for jp in [fl_b, fm_b, fr_b, ml_b, mr_b, rl_b, rr_b, fl_t, fm_t, fr_t, rl_t, rm_t, rr_t] {
         m.push_mesh(joint, bloodshot.Transform3D.at(jp))
     }
-    m.push_beveled_box(vec(0.88, 0.24, 0.20), 0.035, 2, bloodshot.Transform3D.at(vec(0.0, 1.96, 0.84).sub(p)))
-    m.creased_normals(44.0)
+    // Curved lower gasket sill flanges + rear hydraulic hinge collar.
+    m.push_tube(fl_b.add(vec(-0.02, -0.02, 0.0)), ml_b.add(vec(-0.02, -0.02, 0.0)), bloodshot.TubeOptions { r0: 0.032, r1: 0.036, segments: 10, cap: true })
+    m.push_tube(ml_b.add(vec(-0.02, -0.02, 0.0)), rl_b.add(vec(-0.02, -0.02, 0.0)), bloodshot.TubeOptions { r0: 0.036, r1: 0.034, segments: 10, cap: true })
+    m.push_tube(fr_b.add(vec( 0.02, -0.02, 0.0)), mr_b.add(vec( 0.02, -0.02, 0.0)), bloodshot.TubeOptions { r0: 0.032, r1: 0.036, segments: 10, cap: true })
+    m.push_tube(mr_b.add(vec( 0.02, -0.02, 0.0)), rr_b.add(vec( 0.02, -0.02, 0.0)), bloodshot.TubeOptions { r0: 0.036, r1: 0.034, segments: 10, cap: true })
+    m.push_beveled_box(vec(0.84, 0.22, 0.16), 0.035, 2, bloodshot.Transform3D.at(vec(0.0, 1.98, 0.84).sub(p)))
+    m.creased_normals(46.0)
 }
 
 priv fn build_canopy_glass_hinged_inset(inset: f32) -> bloodshot.Mesh3D {
     let p = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
     let m = bloodshot.Mesh3D {}
-    let fl_b = vec(-0.43 - inset, 1.54 + inset * 0.5, 2.50 + inset).sub(p)
-    let fr_b = vec(0.43 + inset, 1.54 + inset * 0.5, 2.50 + inset).sub(p)
-    let ml_b = vec(-0.55 - inset, 1.60 + inset * 0.5, 1.56).sub(p)
-    let mr_b = vec(0.55 + inset, 1.60 + inset * 0.5, 1.56).sub(p)
-    let rl_b = vec(-0.51 - inset, 1.64 + inset * 0.5, 0.76 - inset).sub(p)
-    let rr_b = vec(0.51 + inset, 1.64 + inset * 0.5, 0.76 - inset).sub(p)
+    let fl_b = vec(-0.44 - inset, 1.54 + inset * 0.5, 2.49 + inset).sub(p)
+    let fm_b = vec( 0.0,          1.56 + inset * 0.5, 2.57 + inset).sub(p)
+    let fr_b = vec( 0.44 + inset, 1.54 + inset * 0.5, 2.49 + inset).sub(p)
+    let ml_b = vec(-0.56 - inset, 1.60 + inset * 0.5, 1.58).sub(p)
+    let mr_b = vec( 0.56 + inset, 1.60 + inset * 0.5, 1.58).sub(p)
+    let rl_b = vec(-0.53 - inset, 1.64 + inset * 0.5, 0.79 - inset).sub(p)
+    let rr_b = vec( 0.53 + inset, 1.64 + inset * 0.5, 0.79 - inset).sub(p)
 
-    let fl_t = vec(-0.32 - inset, 2.08 + inset, 1.96 + inset).sub(p)
-    let fr_t = vec(0.32 + inset, 2.08 + inset, 1.96 + inset).sub(p)
-    let rl_t = vec(-0.42 - inset, 2.12 + inset, 0.92 - inset).sub(p)
-    let rr_t = vec(0.42 + inset, 2.12 + inset, 0.92 - inset).sub(p)
-    let z0 = bloodshot.UV3D { u: 0.0, v: 0.0 }
-    let z1 = bloodshot.UV3D { u: 1.0, v: 1.0 }
+    let fl_t = vec(-0.31 - inset, 2.06 + inset, 1.94 + inset).sub(p)
+    let fm_t = vec( 0.0,          2.14 + inset, 1.99 + inset).sub(p)
+    let fr_t = vec( 0.31 + inset, 2.06 + inset, 1.94 + inset).sub(p)
+    let rl_t = vec(-0.41 - inset, 2.10 + inset, 0.88 - inset).sub(p)
+    let rm_t = vec( 0.0,          2.18 + inset, 0.90 - inset).sub(p)
+    let rr_t = vec( 0.41 + inset, 2.10 + inset, 0.88 - inset).sub(p)
 
-    m.push_quad([fr_b, fl_b, fl_t, fr_t], z0, z1)
-    m.push_quad([fr_t, fl_t, rl_t, rr_t], z0, z1)
-    m.push_quad([mr_b, fr_b, fr_t, fr_t.lerp(rr_t, 0.02)], z0, z1)
-    m.push_quad([rr_b, mr_b, fr_t, rr_t], z0, z1)
-    m.push_quad([fl_b, ml_b, fl_t.lerp(rl_t, 0.02), fl_t], z0, z1)
-    m.push_quad([ml_b, rl_b, rl_t, fl_t], z0, z1)
-    m
+    let u0 = bloodshot.UV3D { u: 0.0, v: 0.0 }
+    let u5 = bloodshot.UV3D { u: 0.5, v: 0.0 }
+    let u1 = bloodshot.UV3D { u: 1.0, v: 0.0 }
+    let v0 = bloodshot.UV3D { u: 0.0, v: 1.0 }
+    let v5 = bloodshot.UV3D { u: 0.5, v: 1.0 }
+    let v1 = bloodshot.UV3D { u: 1.0, v: 1.0 }
+
+    // Smooth 2-panel arched front windshield + 2-panel domed roof + contoured side panes!
+    m.push_quad_uv([fr_b, fm_b, fm_t, fr_t], [u0, u5, v5, v0], vec( 0.22, 0.52, 0.82).unit())
+    m.push_quad_uv([fm_b, fl_b, fl_t, fm_t], [u5, u1, v1, v5], vec(-0.22, 0.52, 0.82).unit())
+    m.push_quad_uv([fr_t, fm_t, rm_t, rr_t], [u0, u5, v5, v0], vec( 0.24, 0.96, 0.04).unit())
+    m.push_quad_uv([fm_t, fl_t, rl_t, rm_t], [u5, u1, v1, v5], vec(-0.24, 0.96, 0.04).unit())
+    m.push_quad([mr_b, fr_b, fr_t, fr_t.lerp(rr_t, 0.02)], u0, v1)
+    m.push_quad([rr_b, mr_b, fr_t, rr_t], u0, v1)
+    m.push_quad([fl_b, ml_b, fl_t.lerp(rl_t, 0.02), fl_t], u0, v1)
+    m.push_quad([ml_b, rl_b, rl_t, fl_t], u0, v1)
+    m.creased_normals(44.0)
 }
 
 /// Bake aerospace optical canopy maps (`256x256`) using real VFX / Elite Dangerous cockpit glass rules:
@@ -353,7 +374,9 @@ priv fn world_to_hull(hull: bloodshot.Transform3D, p: bloodshot.V3) -> bloodshot
 }
 
 /// Emit the 3D cockpit interior, angle-swapped Multi-Angle HD-2D Captain Nova sprite
-/// (billboarded around local Y toward `cam_eye`!), glowing avionics, and hinged canopy.
+/// (billboarded around local Y toward `cam_eye` with live head-look instrument scan, breathing,
+/// G-force recoil/lean, and reactive alarm/HUD/FTL/re-entry face lighting!), glowing avionics,
+/// and hinged canopy.
 priv fn emit_cockpit(
     mut s: bloodshot.Scene3D,
     cm: CockpitMeshes,
@@ -365,6 +388,7 @@ priv fn emit_cockpit(
     canopy_close_rad: f32,
     avionics_boot: f32,
     alert_pulse: f32,
+    t_film: f32,
     frame_mat: bloodshot.Material3D,
     glass_mat: bloodshot.Material3D,
 ) {
@@ -379,25 +403,64 @@ priv fn emit_cockpit(
         clearcoat: 0.12, coat_roughness: 0.32
     }
 
-    // Angle-swapped 4-direction HD-2D Sprite Selection from live hull-local camera azimuth!
-    let seat_pivot = vec(0.0, 1.38, 1.26)
+    // Live kinetic pilot performance: natural breathing, alarm/console head-scan, canopy latch
+    // brace-nod, full-burn/FTL G-force seat recoil, and atmospheric re-entry cockpit buffet!
+    let breath_y = 0.009 * std.f32.sin(t_film * 2.9)
+    let latch_dt = t_film - 18.40
+    let latch_brace = if latch_dt > 0.0 && latch_dt < 0.70 {
+        std.f32.exp(-7.5 * latch_dt) * std.f32.sin(latch_dt * 24.0)
+    } else {
+        0.0
+    }
+    let launch_g = ui.clamp01((t_film - 19.60) / 1.80) * (1.0 - ui.clamp01((t_film - 24.40) / 1.0))
+    let ftl_g = ui.clamp01((t_film - 31.40) / 1.40) * (1.0 - ui.clamp01((t_film - 34.00) / 0.40))
+    let reentry_u = ui.clamp01((t_film - 40.90) / 1.50)
+
+    // Shot 2 (16..20 s) active head-look: scans left alarm panel -> checks center HUD -> locks forward!
+    let scan_bias = if t_film >= 15.8 && t_film < 20.0 {
+        let u1 = ui.clamp01((t_film - 16.0) / 1.15)
+        let u2 = ui.clamp01((t_film - 17.25) / 0.95)
+        let look_left = -0.52 * (1.0 - bloodshot.ease_at(bloodshot.Ease.CubicInOut, u1))
+        let look_right = 0.36 * std.f32.sin(u2 * std.f32.PI)
+        look_left + look_right
+    } else {
+        0.0
+    }
+    let vib = (0.003 * (launch_g + ftl_g) + 0.006 * reentry_u) * std.f32.sin(t_film * 52.0)
+    let lean_z = 0.032 * ui.clamp01((t_film - 17.2) / 0.8) * (1.0 - launch_g)
+        - 0.048 * (launch_g * 0.7 + ftl_g)
+        + 0.036 * reentry_u
+    let head_pitch = 0.055 * latch_brace - 0.07 * ftl_g + 0.06 * reentry_u
+    let head_roll = 0.045 * std.f32.sin(t_film * 3.8) * (if t_film < 20.0 { 1.0 } else { 0.35 })
+        + 0.035 * reentry_u * std.f32.sin(t_film * 29.0)
+
+    // Angle-swapped 4-direction HD-2D Sprite Selection from live hull-local camera azimuth + head-look!
+    let seat_pivot = vec(0.0, 1.38 + breath_y - 0.014 * latch_brace + vib, 1.26 + lean_z)
     let cam_loc = world_to_hull(hull_open, cam_eye)
     let dx = cam_loc.x - seat_pivot.x
     let dz = cam_loc.z - seat_pivot.z
     let cam_yaw = std.f32.atan2(dx, dz)
-    let abs_yaw = std.f32.abs(cam_yaw)
+    let eff_yaw = cam_yaw + scan_bias
+    let abs_yaw = std.f32.abs(eff_yaw)
 
-    // Pick Front / 3-4 / True 90-deg Side Profile / Back & mirror horizontally when viewed from
-    // starboard (+X) so Captain Nova ALWAYS looks forward toward Regulus's nose (+Z)!
-    let (rgb_map, a_map, flip_u) = if abs_yaw < 0.45 {
+    // Pick Front / 3-4 / True 90-deg Side Profile / Back & mirror horizontally so Nova looks
+    // toward what she is actively scanning (console alarm -> windshield -> re-entry horizon)!
+    let (rgb_map, a_map, flip_u) = if abs_yaw < 0.42 {
         (cm.nova_front_rgb, cm.nova_front_a, false)
     } else if abs_yaw < 1.15 {
-        (cm.nova_qtr_rgb, cm.nova_qtr_a, dx > 0.0)
+        (cm.nova_qtr_rgb, cm.nova_qtr_a, eff_yaw > 0.0)
     } else if abs_yaw < 2.20 {
         (cm.nova_side_rgb, cm.nova_side_a, dx > 0.0)
     } else {
         (cm.nova_back_rgb, cm.nova_back_a, false)
     }
+
+    // Reactive cockpit illumination kissing Nova's face: red hangar alert -> cyan HUD boot ->
+    // electric blue-white FTL surge -> fiery orange-amber atmospheric re-entry glow!
+    let alarm_mix = if t_film < 20.5 { alert_pulse * 0.22 } else { 0.0 }
+    let em_r = 0.26 + alarm_mix + 0.34 * ftl_g + 0.42 * reentry_u
+    let em_g = 0.28 + 0.14 * avionics_boot + 0.44 * ftl_g + 0.18 * reentry_u
+    let em_b = 0.32 + 0.24 * avionics_boot + 0.65 * ftl_g - 0.08 * reentry_u
 
     let pilot_card_mat = bloodshot.Material3D {
         albedo: vec(0.94, 0.96, 1.0)
@@ -407,10 +470,13 @@ priv fn emit_cockpit(
         alpha_map: a_map
         alpha_cutoff: 0.42
         emissive_map: rgb_map
-        emission: vec(0.28, 0.30, 0.34)
+        emission: vec(em_r, em_g, em_b)
     }
     let card_mesh = if flip_u { cm.pilot_card_flip } else { cm.pilot_card_fwd }
-    let bb_local = bloodshot.Transform3D.at(seat_pivot).yaw(cam_yaw)
+    let bb_local = bloodshot.Transform3D.at(seat_pivot)
+        .yaw(cam_yaw)
+        .pitch(head_pitch)
+        .rotated_about(vec(0.0, 0.0, 1.0), head_roll)
     let p0 = hull_open.compose(bb_local)
     let p1 = hull_close.compose(bb_local)
 
