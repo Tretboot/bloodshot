@@ -1,0 +1,483 @@
+/// Reusable 3D Cockpit Interior with true Multi-Angle HD-2D Alpha-Cutout Captain Nova
+/// (`nova_front`, `nova_qtr`, `nova_side`, `nova_back` — generated from our Freeport Vector
+/// character chart via Nano Banana!), glowing HOTAS console, and articulated hinged canopy.
+/// Dynamically switches between Front, 3/4, True 90-deg Side Profile, and Back views (plus
+/// horizontal left/right mirroring & cylindrical Y-axis billboarding!) based on the live
+/// camera azimuth in hull-local space — so Nova looks straight forward through the windshield
+/// in close-ups AND shows her crisp anime side profile through the glass during flank flybys!
+namespace bloodshot.intro
+
+priv struct CockpitMeshes {
+    priv tub_walls: bloodshot.MeshId
+    priv seat_frame: bloodshot.MeshId
+    priv yoke_controls: bloodshot.MeshId
+    priv hud_cyan: bloodshot.MeshId
+    priv hud_amber: bloodshot.MeshId
+    priv pilot_card_fwd: bloodshot.MeshId
+    priv pilot_card_flip: bloodshot.MeshId
+    priv wren_card: bloodshot.MeshId
+    priv wren_hud_bar: bloodshot.MeshId
+    priv canopy_frame_local: bloodshot.MeshId
+    priv canopy_glass_local: bloodshot.MeshId
+    priv canopy_grime_local: bloodshot.MeshId
+    priv nova_front_rgb: bloodshot.Map3D
+    priv nova_front_a: bloodshot.Map3D
+    priv nova_qtr_rgb: bloodshot.Map3D
+    priv nova_qtr_a: bloodshot.Map3D
+    priv nova_side_rgb: bloodshot.Map3D
+    priv nova_side_a: bloodshot.Map3D
+    priv nova_back_rgb: bloodshot.Map3D
+    priv nova_back_a: bloodshot.Map3D
+    priv tink_a_rgb: bloodshot.Map3D
+    priv tink_a_a: bloodshot.Map3D
+    priv tink_b_rgb: bloodshot.Map3D
+    priv tink_b_a: bloodshot.Map3D
+    priv canopy_grime_alpha: bloodshot.Map3D
+    priv canopy_normal: bloodshot.Map3D
+}
+
+priv const CANOPY_HINGE_X: f32 = 0.0
+priv const CANOPY_HINGE_Y: f32 = 2.06
+priv const CANOPY_HINGE_Z: f32 = 0.84
+
+/// Compute the canopy opening angle (radians, 0 = sealed, >0 = pitched up around rear hinge)
+/// for Shot 2 (`16.000..20.000 s`). Opens at +0.76 rad at cut-in, lowers smoothly over
+/// `16.50..18.40 s`, and latches shut with a crisp micro-bounce right at `18.400 s`!
+priv fn evaluate_canopy_angle(t_film: f32) -> f32 {
+    if t_film < 15.95 || t_film >= 19.95 { return 0.0 }
+    let start_s = 16.50f32
+    let lock_s = 18.40f32
+    if t_film <= start_s { return 0.76 }
+    if t_film < lock_s {
+        let u = bloodshot.ease_at(
+            bloodshot.Ease.Bezier { x1: 0.42, y1: 0.0, x2: 0.16, y2: 1.0 },
+            ui.clamp01((t_film - start_s) / (lock_s - start_s)),
+        )
+        return 0.76 * (1.0 - u)
+    }
+    let dt = t_film - lock_s
+    if dt > 0.42 { return 0.0 }
+    let env = std.f32.exp(-11.0 * dt)
+    let bounce = std.f32.sin(dt * 34.0)
+    let ang = 0.014 * env * (if bounce > 0.0 { bounce } else { 0.0 })
+    ang
+}
+
+/// Decode one straight-alpha RGBA8 PNG sprite into paired sRGB `albedo_map` + linear `alpha_map`.
+priv fn load_sprite_pair(mut g: bloodshot.Geometry3D, path: str) -> (bloodshot.Map3D, bloodshot.Map3D) needs { bloodshot.Host } fails { bloodshot.Error } {
+    let dec = bloodshot.decode_image_rgba(path)?
+    let albedo_map = g.image(dec.width, dec.height, dec.rgba.view_of())?.clamp()
+    let alpha_f = bloodshot.Field2D.zeros(dec.width, dec.height)
+    let w = dec.width.to_u64()
+    let h = dec.height.to_u64()
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let idx = (y * w + x) * 4u64
+            alpha_f.set(x.to_u32(), y.to_u32(), dec.rgba[idx + 3u64].to_f32() / 255.0)
+        }
+    }
+    let alpha_map = alpha_f.upload_linear(mut g)?.clamp()
+    (albedo_map, alpha_map)
+}
+
+priv fn build_cockpit_tub() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_box(vec(0.92, 0.08, 1.56), 0.02, 1, bloodshot.Transform3D.at(vec(0.0, 1.22, 1.52)))
+    m.push_beveled_box(vec(0.90, 0.62, 0.12), 0.03, 1, bloodshot.Transform3D.at(vec(0.0, 1.56, 0.86)))
+    m.push_beveled_box(vec(0.14, 0.34, 1.44), 0.025, 1, bloodshot.Transform3D.at(vec(-0.46, 1.42, 1.54)))
+    m.push_beveled_box(vec(0.14, 0.34, 1.44), 0.025, 1, bloodshot.Transform3D.at(vec(0.46, 1.42, 1.54)))
+    m.push_beveled_box(vec(0.84, 0.22, 0.44), 0.035, 2, bloodshot.Transform3D.at(vec(0.0, 1.50, 2.16)).pitch(0.18))
+    m.push_strut(vec(-0.36, 1.28, 0.94), vec(-0.36, 1.82, 0.94), 0.026, 0.026)
+    m.push_strut(vec(0.36, 1.28, 0.94), vec(0.36, 1.82, 0.94), 0.026, 0.026)
+    m.push_beveled_box(vec(0.76, 0.07, 0.10), 0.015, 1, bloodshot.Transform3D.at(vec(0.0, 1.79, 0.96)))
+    m
+}
+
+priv fn build_pilot_seat() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_box(vec(0.52, 0.10, 0.46), 0.03, 2, bloodshot.Transform3D.at(vec(0.0, 1.28, 1.20)))
+    m.push_beveled_box(vec(0.50, 0.54, 0.10), 0.035, 2, bloodshot.Transform3D.at(vec(0.0, 1.55, 1.00)).pitch(-0.14))
+    m.push_beveled_box(vec(0.09, 0.48, 0.16), 0.025, 1, bloodshot.Transform3D.at(vec(-0.27, 1.54, 1.07)).pitch(-0.14))
+    m.push_beveled_box(vec(0.09, 0.48, 0.16), 0.025, 1, bloodshot.Transform3D.at(vec(0.27, 1.54, 1.07)).pitch(-0.14))
+    m.push_beveled_box(vec(0.38, 0.20, 0.11), 0.035, 2, bloodshot.Transform3D.at(vec(0.0, 1.86, 0.96)).pitch(-0.08))
+    m.push_tube(vec(-0.14, 1.79, 1.03), vec(-0.14, 1.50, 1.10), bloodshot.TubeOptions { r0: 0.020, r1: 0.020, segments: 10, cap: true })
+    m.push_tube(vec(0.14, 1.79, 1.03), vec(0.14, 1.50, 1.10), bloodshot.TubeOptions { r0: 0.020, r1: 0.020, segments: 10, cap: true })
+    m
+}
+
+priv fn build_yoke_controls() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(vec(0.0, 1.24, 1.76), vec(0.0, 1.52, 1.68), bloodshot.TubeOptions { r0: 0.024, r1: 0.020, segments: 12, cap: true })
+    m.push_beveled_box(vec(0.07, 0.13, 0.06), 0.016, 1, bloodshot.Transform3D.at(vec(0.0, 1.57, 1.66)).pitch(-0.22))
+    m.push_beveled_box(vec(0.10, 0.06, 0.24), 0.012, 1, bloodshot.Transform3D.at(vec(-0.34, 1.54, 1.62)))
+    m.push_tube(vec(-0.34, 1.56, 1.60), vec(-0.30, 1.64, 1.66), bloodshot.TubeOptions { r0: 0.016, r1: 0.018, segments: 10, cap: true })
+    m.push_beveled_box(vec(0.11, 0.045, 0.055), 0.010, 1, bloodshot.Transform3D.at(vec(-0.29, 1.65, 1.67)))
+    m
+}
+
+priv fn build_cockpit_hud_cyan() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_xform(vec(0.30, 0.044, 0.012), bloodshot.Transform3D.at(vec(0.0, 1.52, 2.02)).pitch(0.46), 1.0)
+    m.push_box_xform(vec(0.22, 0.024, 0.010), bloodshot.Transform3D.at(vec(0.0, 1.58, 2.06)).pitch(0.20), 1.0)
+    m.push_box_xform(vec(0.13, 0.052, 0.012), bloodshot.Transform3D.at(vec(-0.27, 1.52, 1.94)).yaw(0.45).pitch(0.42), 1.0)
+    m.push_box_xform(vec(0.13, 0.052, 0.012), bloodshot.Transform3D.at(vec(0.27, 1.52, 1.94)).yaw(-0.45).pitch(0.42), 1.0)
+    m.push_box_xform(vec(0.06, 0.010, 0.32), bloodshot.Transform3D.at(vec(0.37, 1.58, 1.50)), 1.0)
+    m
+}
+
+priv fn build_cockpit_hud_amber() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_xform(vec(0.28, 0.024, 0.012), bloodshot.Transform3D.at(vec(0.0, 1.50, 2.05)).pitch(0.45), 1.0)
+    m.push_box_xform(vec(0.06, 0.014, 0.28), bloodshot.Transform3D.at(vec(-0.37, 1.58, 1.46)), 1.0)
+    m.push_box_xform(vec(0.22, 0.018, 0.018), bloodshot.Transform3D.at(vec(0.0, 1.78, 1.02)), 1.0)
+    m
+}
+
+/// Centered square `512x512` HD-2D billboard card (`sz x sz` m, base at local `Y = 0.0`,
+/// top at `Y = sz`, facing local `+Z`) with optional horizontal U flip so 3/4 and Side
+/// profiles ALWAYS face forward toward the ship's nose from BOTH port & starboard flybys!
+priv fn build_billboard_card(sz: f32, flip_u: bool) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let hw = sz * 0.5
+    let u0 = if flip_u { 1.0f32 } else { 0.0f32 }
+    let u1 = if flip_u { 0.0f32 } else { 1.0f32 }
+    let uvs = [
+        bloodshot.UV3D { u: u0, v: 0.0 }
+        bloodshot.UV3D { u: u1, v: 0.0 }
+        bloodshot.UV3D { u: u1, v: 1.0 }
+        bloodshot.UV3D { u: u0, v: 1.0 }
+    ]
+    m.push_quad_uv(
+        [
+            vec(-hw, 0.0, 0.0)
+            vec( hw, 0.0, 0.0)
+            vec( hw, sz, 0.0)
+            vec(-hw, sz, 0.0)
+        ],
+        uvs,
+        vec(0.0, 0.0, 1.0),
+    )
+    m
+}
+
+priv fn build_wren_hud_bar() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_box_xform(vec(0.24, 0.032, 0.012), bloodshot.Transform3D.at(vec(0.0, 0.24, 0.36)).pitch(0.38), 1.0)
+    m
+}
+
+priv fn build_canopy_frame_hinged() -> bloodshot.Mesh3D {
+    let p = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
+    let m = bloodshot.Mesh3D {}
+
+    let fl_b = vec(-0.44, 1.54, 2.52).sub(p)
+    let fr_b = vec(0.44, 1.54, 2.52).sub(p)
+    let ml_b = vec(-0.56, 1.60, 1.56).sub(p)
+    let mr_b = vec(0.56, 1.60, 1.56).sub(p)
+    let rl_b = vec(-0.52, 1.64, 0.72).sub(p)
+    let rr_b = vec(0.52, 1.64, 0.72).sub(p)
+
+    let fl_t = vec(-0.32, 2.08, 1.96).sub(p)
+    let fr_t = vec(0.32, 2.08, 1.96).sub(p)
+    let rl_t = vec(-0.42, 2.12, 0.92).sub(p)
+    let rr_t = vec(0.42, 2.12, 0.92).sub(p)
+
+    let s = 0.020f32
+    let segs = [
+        (fl_b, fr_b), (fl_b, ml_b), (ml_b, rl_b), (fr_b, mr_b), (mr_b, rr_b)
+        (fl_b, fl_t), (fr_b, fr_t), (ml_b, fl_t), (mr_b, fr_t), (rl_b, rl_t), (rr_b, rr_t)
+        (fl_t, fr_t), (rl_t, rr_t), (fl_t, rl_t), (fr_t, rr_t)
+    ]
+    for (a, b) in segs {
+        m.push_tube(a, b, bloodshot.TubeOptions { r0: s, r1: s, segments: 12, cap: true })
+    }
+    let joint = bloodshot.Mesh3D.icosphere(s * 1.18, 2)
+    for jp in [fl_b, fr_b, ml_b, mr_b, rl_b, rr_b, fl_t, fr_t, rl_t, rr_t] {
+        m.push_mesh(joint, bloodshot.Transform3D.at(jp))
+    }
+    m.push_beveled_box(vec(0.88, 0.24, 0.20), 0.035, 2, bloodshot.Transform3D.at(vec(0.0, 1.96, 0.84).sub(p)))
+    m.creased_normals(44.0)
+}
+
+priv fn build_canopy_glass_hinged_inset(inset: f32) -> bloodshot.Mesh3D {
+    let p = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
+    let m = bloodshot.Mesh3D {}
+    let fl_b = vec(-0.43 - inset, 1.54 + inset * 0.5, 2.50 + inset).sub(p)
+    let fr_b = vec(0.43 + inset, 1.54 + inset * 0.5, 2.50 + inset).sub(p)
+    let ml_b = vec(-0.55 - inset, 1.60 + inset * 0.5, 1.56).sub(p)
+    let mr_b = vec(0.55 + inset, 1.60 + inset * 0.5, 1.56).sub(p)
+    let rl_b = vec(-0.51 - inset, 1.64 + inset * 0.5, 0.76 - inset).sub(p)
+    let rr_b = vec(0.51 + inset, 1.64 + inset * 0.5, 0.76 - inset).sub(p)
+
+    let fl_t = vec(-0.32 - inset, 2.08 + inset, 1.96 + inset).sub(p)
+    let fr_t = vec(0.32 + inset, 2.08 + inset, 1.96 + inset).sub(p)
+    let rl_t = vec(-0.42 - inset, 2.12 + inset, 0.92 - inset).sub(p)
+    let rr_t = vec(0.42 + inset, 2.12 + inset, 0.92 - inset).sub(p)
+    let z0 = bloodshot.UV3D { u: 0.0, v: 0.0 }
+    let z1 = bloodshot.UV3D { u: 1.0, v: 1.0 }
+
+    m.push_quad([fr_b, fl_b, fl_t, fr_t], z0, z1)
+    m.push_quad([fr_t, fl_t, rl_t, rr_t], z0, z1)
+    m.push_quad([mr_b, fr_b, fr_t, fr_t.lerp(rr_t, 0.02)], z0, z1)
+    m.push_quad([rr_b, mr_b, fr_t, rr_t], z0, z1)
+    m.push_quad([fl_b, ml_b, fl_t.lerp(rl_t, 0.02), fl_t], z0, z1)
+    m.push_quad([ml_b, rl_b, rl_t, fl_t], z0, z1)
+    m
+}
+
+/// Bake aerospace optical canopy maps (`256x256`) using real VFX / Elite Dangerous cockpit glass rules:
+///   1. `canopy_normal`: ultra-smooth optical curvature wave + crisp painted directional micro-scratches
+///      (zero isotropic noise!) so reflections bend naturally along streaks with ZERO frosted scatter!
+///   2. `canopy_grime_alpha`: strictly `0.0` in the clean optical center, concentrating subtle dark
+///      aerospace seal dust & oily corner smudges near the titanium frame border plus 3 faint wiper arcs!
+priv fn bake_canopy_glass_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D, bloodshot.Map3D) fails { bloodshot.Error } {
+    let dim = 256u32
+    let grime_noise = bloodshot.fbm_tile(dim, dim, 5u32, 4u32, 709u32)
+    let streak_noise = bloodshot.fbm_tile(dim, dim, 9u32, 3u32, 919u32)
+
+    let grime_alpha = bloodshot.Field2D.zeros(dim, dim)
+    let height = bloodshot.Field2D.fill(dim, dim, 0.5)
+
+    for y in 0u32..dim {
+        let v = y.to_f32() / (dim - 1u32).to_f32()
+        for x in 0u32..dim {
+            let u = x.to_f32() / (dim - 1u32).to_f32()
+            let idx = y.to_u64() * dim.to_u64() + x.to_u64()
+            let gn = grime_noise.data[idx]
+            let sn = streak_noise.data[idx]
+
+            // Distance from titanium frame seal (`0` at border, `0.5` at optical center).
+            let ex = if u < 1.0 - u { u } else { 1.0 - u }
+            let ey = if v < 1.0 - v { v } else { 1.0 - v }
+            let edge = if ex < ey { ex } else { ey }
+            let border = ui.clamp01((0.18 - edge) / 0.18)
+            let corner = ui.clamp01((0.26 - std.f32.sqrt(ex * ex + ey * ey)) / 0.26)
+            let seal_grime = ui.clamp01(border * border * 0.65 + corner * corner * 0.55) * ui.clamp01((gn - 0.24) * 2.1)
+
+            // Three crisp directional wiper / micrometeorite streaks (Elite Dangerous stroke style).
+            let s1 = 1.0 - ui.clamp01(std.f32.abs((u * 0.85 + v * 0.52) - 0.58) / 0.008)
+            let s2 = 1.0 - ui.clamp01(std.f32.abs((u * 0.72 - v * 0.68) - 0.12) / 0.007)
+            let s3 = 1.0 - ui.clamp01(std.f32.abs((u * 0.90 + v * 0.42) - 0.92) / 0.009)
+            let streak = ui.clamp01((s1 * 0.65 + s2 * 0.55 + s3 * 0.70) * ui.clamp01((sn - 0.38) * 2.8))
+
+            // Keep optical center crystal clear (`0.0`); grime lives ONLY on seals, corners & streaks!
+            let alpha_val = std.f32.clamp(seal_grime * 0.48 + streak * 0.22, 0.0, 0.54)
+            grime_alpha.set(x, y, alpha_val)
+
+            // Subtle smooth aerospace polycarbonate curvature ripple + crisp hairline scratch grooves.
+            let wave = 0.018 * std.f32.sin(u * 6.28318) * std.f32.cos(v * 6.28318)
+            height.set(x, y, 0.50 + wave - 0.09 * streak + 0.03 * seal_grime)
+        }
+    }
+
+    let g_map = grime_alpha.upload_linear(mut g)?.clamp()
+    let n_map = height.to_normal(1.2, .Clamp).upload_normal16(mut g)?.clamp()
+    (g_map, n_map)
+}
+
+/// True Bloodshot zero-snow aerospace optical canopy glass:
+///   - `transmission: 1.0` (`clear >= 1.0` in `path.wgsl.inc` -> ZERO opaque white diffuse dots!)
+///   - `roughness: 0.0` paired with `Trace3D.split_glass: true` -> deterministic reflections + clear view!
+///   - Real Beer-Lambert cyan-sapphire optical absorption (`sigma_a`), fighter-jet thin-film
+///     iridescent anti-reflective coating (`film_thickness_nm`), and crisp scratch/wave `normal_map`!
+priv fn canopy_glass_material(cm: CockpitMeshes, is_wren: bool) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: vec(1.0, 1.0, 1.0)
+        metallic: 0.0
+        roughness: 0.0
+        ior: if is_wren { 1.48 } else { 1.50 }
+        transmission: 1.0
+        thin_thickness: if is_wren { 0.014 } else { 0.018 }
+        sigma_a: if is_wren { vec(6.0, 2.0, 0.6) } else { vec(4.6, 1.5, 0.5) }
+        film_thickness_nm: if is_wren { 210.0 } else { 235.0 }
+        film_ior: 1.38
+        film_sigma_nm: 38.0
+        specular_weight: if is_wren { 0.85 } else { 0.88 }
+        transparent_shadows: true
+        normal_map: cm.canopy_normal
+        normal_strength: 0.14
+        uv_scale: 1.0
+    }
+}
+
+/// Subtle separate weathered seal-grime & wiper-streak layer (dark aerospace dust around
+/// frame borders & streaks ONLY; `alpha == 0` in the clean optical center -> zero snow!).
+priv fn canopy_grime_material(cm: CockpitMeshes) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: vec(0.14, 0.17, 0.22)
+        metallic: 0.0
+        roughness: 0.42
+        clearcoat: 0.45
+        coat_roughness: 0.18
+        alpha_map: cm.canopy_grime_alpha
+        alpha_cutoff: 0.0
+        uv_scale: 1.0
+    }
+}
+
+priv fn register_cockpit_meshes(mut g: bloodshot.Geometry3D) -> CockpitMeshes needs { bloodshot.Host } fails { bloodshot.Error } {
+    let (nova_front_rgb, nova_front_a) = load_sprite_pair(mut g, NOVA_FRONT_PNG)?
+    let (nova_qtr_rgb, nova_qtr_a) = load_sprite_pair(mut g, NOVA_QTR_PNG)?
+    let (nova_side_rgb, nova_side_a) = load_sprite_pair(mut g, NOVA_SIDE_PNG)?
+    let (nova_back_rgb, nova_back_a) = load_sprite_pair(mut g, NOVA_BACK_PNG)?
+    let (tink_a_rgb, tink_a_a) = load_sprite_pair(mut g, TINKERER_WAVE_A_PNG)?
+    let (tink_b_rgb, tink_b_a) = load_sprite_pair(mut g, TINKERER_WAVE_B_PNG)?
+    let (canopy_grime_alpha, canopy_normal) = bake_canopy_glass_maps(mut g)?
+    CockpitMeshes {
+        tub_walls: g.add(build_cockpit_tub())
+        seat_frame: g.add(build_pilot_seat())
+        yoke_controls: g.add(build_yoke_controls())
+        hud_cyan: g.add(build_cockpit_hud_cyan())
+        hud_amber: g.add(build_cockpit_hud_amber())
+        pilot_card_fwd: g.add(build_billboard_card(0.58, false))
+        pilot_card_flip: g.add(build_billboard_card(0.58, true))
+        wren_card: g.add(build_billboard_card(0.36, false))
+        wren_hud_bar: g.add(build_wren_hud_bar())
+        canopy_frame_local: g.add(build_canopy_frame_hinged())
+        canopy_glass_local: g.add(build_canopy_glass_hinged_inset(0.0))
+        canopy_grime_local: g.add(build_canopy_glass_hinged_inset(0.004))
+        nova_front_rgb, nova_front_a
+        nova_qtr_rgb, nova_qtr_a
+        nova_side_rgb, nova_side_a
+        nova_back_rgb, nova_back_a
+        tink_a_rgb, tink_a_a
+        tink_b_rgb, tink_b_a
+        canopy_grime_alpha, canopy_normal
+    }
+}
+
+/// Transform world point `p` into orthonormal rigid `hull` local coordinates.
+priv fn world_to_hull(hull: bloodshot.Transform3D, p: bloodshot.V3) -> bloodshot.V3 {
+    let d = p.sub(hull.origin)
+    vec(d.dot(hull.x), d.dot(hull.y), d.dot(hull.z))
+}
+
+/// Emit the 3D cockpit interior, angle-swapped Multi-Angle HD-2D Captain Nova sprite
+/// (billboarded around local Y toward `cam_eye`!), glowing avionics, and hinged canopy.
+priv fn emit_cockpit(
+    mut s: bloodshot.Scene3D,
+    cm: CockpitMeshes,
+    assets: StationAssets,
+    hull_open: bloodshot.Transform3D,
+    hull_close: bloodshot.Transform3D,
+    cam_eye: bloodshot.V3,
+    canopy_open_rad: f32,
+    canopy_close_rad: f32,
+    avionics_boot: f32,
+    alert_pulse: f32,
+    frame_mat: bloodshot.Material3D,
+    glass_mat: bloodshot.Material3D,
+) {
+    let tub_mat = bloodshot.Material3D {
+        albedo: vec(0.11, 0.13, 0.17), metallic: 0.82, roughness: 0.32
+        clearcoat: 0.28, coat_roughness: 0.18, specular_aa: 0.72
+        albedo_map: assets.hull_albedo, normal_map: assets.hull_normal, normal_strength: 0.45
+        ao_map: assets.hull_ao, ao_strength: 0.75, uv_scale: 2.2
+    }
+    let seat_mat = bloodshot.Material3D {
+        albedo: vec(0.08, 0.09, 0.13), metallic: 0.12, roughness: 0.54
+        clearcoat: 0.12, coat_roughness: 0.32
+    }
+
+    // Angle-swapped 4-direction HD-2D Sprite Selection from live hull-local camera azimuth!
+    let seat_pivot = vec(0.0, 1.38, 1.26)
+    let cam_loc = world_to_hull(hull_open, cam_eye)
+    let dx = cam_loc.x - seat_pivot.x
+    let dz = cam_loc.z - seat_pivot.z
+    let cam_yaw = std.f32.atan2(dx, dz)
+    let abs_yaw = std.f32.abs(cam_yaw)
+
+    // Pick Front / 3-4 / True 90-deg Side Profile / Back & mirror horizontally when viewed from
+    // starboard (+X) so Captain Nova ALWAYS looks forward toward Regulus's nose (+Z)!
+    let (rgb_map, a_map, flip_u) = if abs_yaw < 0.45 {
+        (cm.nova_front_rgb, cm.nova_front_a, false)
+    } else if abs_yaw < 1.15 {
+        (cm.nova_qtr_rgb, cm.nova_qtr_a, dx > 0.0)
+    } else if abs_yaw < 2.20 {
+        (cm.nova_side_rgb, cm.nova_side_a, dx > 0.0)
+    } else {
+        (cm.nova_back_rgb, cm.nova_back_a, false)
+    }
+
+    let pilot_card_mat = bloodshot.Material3D {
+        albedo: vec(0.94, 0.96, 1.0)
+        metallic: 0.0
+        roughness: 0.65
+        albedo_map: rgb_map
+        alpha_map: a_map
+        alpha_cutoff: 0.42
+        emissive_map: rgb_map
+        emission: vec(0.28, 0.30, 0.34)
+    }
+    let card_mesh = if flip_u { cm.pilot_card_flip } else { cm.pilot_card_fwd }
+    let bb_local = bloodshot.Transform3D.at(seat_pivot).yaw(cam_yaw)
+    let p0 = hull_open.compose(bb_local)
+    let p1 = hull_close.compose(bb_local)
+
+    let hud_c = 0.85 + 1.15 * avionics_boot
+    let hud_cyan_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(0.20 * hud_c, 1.55 * hud_c, 2.40 * hud_c)
+    }
+    let hud_a = 0.90 + 1.20 * alert_pulse
+    let hud_amber_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(2.2 * hud_a, 0.95 * hud_a, 0.16 * hud_a)
+    }
+
+    emit_ship_part(mut s, cm.tub_walls, hull_open, hull_close, tub_mat, "FV_Regulus_1_Cockpit_Tub")
+    emit_ship_part(mut s, cm.seat_frame, hull_open, hull_close, seat_mat, "FV_Regulus_1_Pilot_Seat")
+    emit_ship_part(mut s, cm.yoke_controls, hull_open, hull_close, frame_mat.clone(), "FV_Regulus_1_Yoke")
+    emit_ship_part(mut s, cm.hud_cyan, hull_open, hull_close, hud_cyan_mat, "FV_Regulus_1_HUD_Cyan")
+    emit_ship_part(mut s, cm.hud_amber, hull_open, hull_close, hud_amber_mat, "FV_Regulus_1_HUD_Amber")
+    emit_ship_part(mut s, card_mesh, p0, p1, pilot_card_mat, "Capt_Nova_HD2D_Sprite")
+
+    let hinge = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
+    let c0 = hull_open.compose(bloodshot.Transform3D.at(hinge).pitch(-canopy_open_rad))
+    let c1 = hull_close.compose(bloodshot.Transform3D.at(hinge).pitch(-canopy_close_rad))
+    emit_ship_part(mut s, cm.canopy_frame_local, c0, c1, frame_mat, "FV_Regulus_1_Canopy_Frame")
+    emit_ship_part(mut s, cm.canopy_glass_local, c0, c1, glass_mat, "FV_Regulus_1_Canopy_Glass")
+    emit_ship_part(mut s, cm.canopy_grime_local, c0, c1, canopy_grime_material(cm), "FV_Regulus_1_Canopy_Grime")
+}
+
+/// Emit our adorable 2-frame animated waving HD-2D Tiny Tinkerer inside Wren (`SS Zaunkönig-1`)'s
+/// crystal-clear bubble dome! Once Wren undocks (`t_film >= 18.25 s`), he enthusiastically alternates
+/// `tinkerer_wave_a` / `tinkerer_wave_b` at ~4.2 Hz with a cheerful bob to wave goodbye!
+priv fn emit_wren_pilot(
+    mut s: bloodshot.Scene3D,
+    cm: CockpitMeshes,
+    wren_open: bloodshot.Transform3D,
+    wren_close: bloodshot.Transform3D,
+    cam_eye: bloodshot.V3,
+    t_film: f32,
+) {
+    let wave_phase = if t_film >= 36.15 { bloodshot.fract01((t_film - 36.15) * 2.1) } else { 0.0 }
+    let frame_b = wave_phase >= 0.50
+    let bob = if t_film >= 36.15 { 0.012 * std.f32.sin((t_film - 36.15) * 14.0) } else { 0.0 }
+    let seat_pivot = vec(0.0, 0.16 + bob, 0.10)
+    let cam_loc = world_to_hull(wren_open, cam_eye)
+    let cam_yaw = std.f32.atan2(cam_loc.x - seat_pivot.x, cam_loc.z - seat_pivot.z)
+
+    let (rgb_map, a_map) = if frame_b {
+        (cm.tink_b_rgb, cm.tink_b_a)
+    } else {
+        (cm.tink_a_rgb, cm.tink_a_a)
+    }
+    let tink_mat = bloodshot.Material3D {
+        albedo: vec(0.96, 0.98, 1.0)
+        metallic: 0.0
+        roughness: 0.62
+        albedo_map: rgb_map
+        alpha_map: a_map
+        alpha_cutoff: 0.42
+        emissive_map: rgb_map
+        emission: vec(0.45, 0.47, 0.52)
+    }
+    let hud_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(0.35, 2.2, 3.2)
+    }
+    let bb_local = bloodshot.Transform3D.at(seat_pivot).yaw(cam_yaw)
+    emit_ship_part(mut s, cm.wren_card, wren_open.compose(bb_local), wren_close.compose(bb_local), tink_mat, "Wren_Tiny_Tinkerer_Waving")
+    emit_ship_part(mut s, cm.wren_hud_bar, wren_open, wren_close, hud_mat, "Wren_Cockpit_HUD")
+}
