@@ -803,9 +803,15 @@ priv fn emit_ship_and_wren(
         emission: vec(0.5 * open.strobe, 15.0 * open.strobe, 4.0 * open.strobe)
     }
     let head_on = ui.clamp01((open.burn - 0.36) / 0.25)
-    let head_mat = bloodshot.Material3D {
-        albedo: vec(0.18, 0.22, 0.26), metallic: 0.5, roughness: 0.2
-        emission: vec(11.0 * head_on, 12.5 * head_on, 15.0 * head_on)
+    let head_mat = if head_on > 0.01 {
+        bloodshot.Material3D {
+            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+            emission: vec(11.0 * head_on, 12.5 * head_on, 15.0 * head_on)
+        }
+    } else {
+        bloodshot.Material3D {
+            albedo: vec(0.18, 0.22, 0.26), metallic: 0.5, roughness: 0.2
+        }
     }
 
     // Parasite mini-fighter Wren materials (bright pearl titanium + warm amber chevron + active cyan-gold cores).
