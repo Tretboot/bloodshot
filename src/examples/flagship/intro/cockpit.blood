@@ -15,6 +15,8 @@ priv struct CockpitMeshes {
     priv hud_amber: bloodshot.MeshId
     priv pilot_card_fwd: bloodshot.MeshId
     priv pilot_card_flip: bloodshot.MeshId
+    priv hud_proj_card: bloodshot.MeshId
+    priv hud_warn_lights: bloodshot.MeshId
     priv wren_card: bloodshot.MeshId
     priv wren_hud_bar: bloodshot.MeshId
     priv canopy_frame_local: bloodshot.MeshId
@@ -34,6 +36,8 @@ priv struct CockpitMeshes {
     priv tink_b_a: bloodshot.Map3D
     priv canopy_grime_alpha: bloodshot.Map3D
     priv canopy_normal: bloodshot.Map3D
+    priv hud_scroll_alpha: bloodshot.Map3D
+    priv hud_warn_alpha: bloodshot.Map3D
 }
 
 priv const CANOPY_HINGE_X: f32 = 0.0
@@ -130,6 +134,27 @@ priv fn build_cockpit_hud_amber() -> bloodshot.Mesh3D {
     m.push_box_xform(vec(0.28, 0.024, 0.012), bloodshot.Transform3D.at(vec(0.0, 1.50, 2.05)).pitch(0.45), 1.0)
     m.push_box_xform(vec(0.06, 0.014, 0.28), bloodshot.Transform3D.at(vec(-0.37, 1.58, 1.46)), 1.0)
     m.push_box_xform(vec(0.22, 0.018, 0.018), bloodshot.Transform3D.at(vec(0.0, 1.78, 1.02)), 1.0)
+    m
+}
+
+/// Sleek recessed crimson Nav-Hub status LEDs & subtle instrument-panel indicator rings mounted
+/// flush on the cockpit side consoles & dash (zero floating midair spheres!).
+priv fn build_hud_warn_lights() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let led = bloodshot.Mesh3D.icosphere(0.0075, 1)
+    // Flush recessed console warning LEDs along port & starboard side dashes and center console.
+    let pts = [
+        vec(-0.37, 1.59, 1.82), vec(-0.37, 1.59, 1.72), vec(-0.37, 1.59, 1.62), vec(-0.37, 1.59, 1.52)
+        vec( 0.37, 1.59, 1.82), vec( 0.37, 1.59, 1.72), vec( 0.37, 1.59, 1.62), vec( 0.37, 1.59, 1.52)
+        vec(-0.24, 1.58, 1.98), vec(-0.18, 1.58, 1.99), vec( 0.18, 1.58, 1.99), vec( 0.24, 1.58, 1.98)
+    ]
+    for pt in pts {
+        m.push_mesh(led, bloodshot.Transform3D.at(pt))
+    }
+    // Delicate thin crimson reticle rings flush on the angled forward Nav-Hub dash.
+    let ring = bloodshot.Mesh3D.ring(0.022, 0.026, 0.004, 0.001, 20)
+    m.push_mesh(ring, bloodshot.Transform3D.at(vec(-0.26, 1.57, 1.94)).pitch(0.46).yaw(0.42))
+    m.push_mesh(ring, bloodshot.Transform3D.at(vec( 0.26, 1.57, 1.94)).pitch(0.46).yaw(-0.42))
     m
 }
 
@@ -296,6 +321,107 @@ priv fn bake_canopy_glass_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D,
     (g_map, n_map)
 }
 
+/// Simple 2-pass separable soft blur (`radius = 2 px`) so projected HUD telemetry lines & blinking
+/// warning rings look naturally out-of-focus like real cinema light projection on a pilot's face!
+priv fn blur_field(src: bloodshot.Field2D) -> bloodshot.Field2D {
+    let w = src.w
+    let h = src.h
+    let tmp = bloodshot.Field2D.zeros(w, h)
+    let out = bloodshot.Field2D.zeros(w, h)
+    let wi = w.to_i32()
+    let hi = h.to_i32()
+    for y in 0i32..hi {
+        for x in 0i32..wi {
+            let acc = 0.0f32
+            for k in -2i32..3i32 {
+                let xx = if x + k < 0 { 0i32 } else if x + k >= wi { wi - 1i32 } else { x + k }
+                acc = acc + src.data[y.to_u64() * w.to_u64() + xx.to_u64()]
+            }
+            tmp.set(x.to_u32(), y.to_u32(), acc * 0.2)
+        }
+    }
+    for y in 0i32..hi {
+        for x in 0i32..wi {
+            let acc = 0.0f32
+            for k in -2i32..3i32 {
+                let yy = if y + k < 0 { 0i32 } else if y + k >= hi { hi - 1i32 } else { y + k }
+                acc = acc + tmp.data[yy.to_u64() * w.to_u64() + x.to_u64()]
+            }
+            out.set(x.to_u32(), y.to_u32(), acc * 0.2)
+        }
+    }
+    out
+}
+
+/// Bake two soft-blurred classic Sci-Fi cockpit light-projection masks (`128x128`):
+///   1. `hud_scroll_alpha`: scrolling pre-flight telemetry text-line blocks, readouts & scanlines.
+///   2. `hud_warn_alpha`: blinking Nav-Hub radar circles, target crosshairs & alert rings.
+/// Zero opaque edge (`radial_mask` fades smoothly to 0 before border) -> pure projected light!
+priv fn bake_hud_projection_maps(mut g: bloodshot.Geometry3D) -> (bloodshot.Map3D, bloodshot.Map3D) fails { bloodshot.Error } {
+    let dim = 128u32
+    let scroll_raw = bloodshot.Field2D.zeros(dim, dim)
+    let warn_raw = bloodshot.Field2D.zeros(dim, dim)
+
+    for y in 0u32..dim {
+        let v = y.to_f32() / (dim - 1u32).to_f32()
+        for x in 0u32..dim {
+            let u = x.to_f32() / (dim - 1u32).to_f32()
+            // Smooth oval face/visor vignette so projection falls softly across cheeks, hair & shoulders.
+            let rx = (u - 0.50) / 0.42
+            let ry = (v - 0.50) / 0.42
+            let r2 = rx * rx + ry * ry
+            let vig = ui.clamp01((1.0 - r2) * 1.45)
+
+            // 1. Crisp thin pre-flight telemetry "text lines" (readouts & checklist rows).
+            let row_f = v * 18.0
+            let row_i = row_f.to_i32()
+            let row_frac = row_f - row_i.to_f32()
+            let in_line = if row_frac > 0.32 && row_frac < 0.56 { 1.0f32 } else { 0.0f32 }
+            let h1 = bloodshot.fract01(std.f32.sin((row_i.to_f32() * 19.37 + 3.1)) * 43758.5)
+            let h2 = bloodshot.fract01(std.f32.sin((row_i.to_f32() * 41.13 + 7.7)) * 29117.3)
+            let col_f = u * (8.0 + 5.0 * h1)
+            let col_i = col_f.to_i32()
+            let col_frac = col_f - col_i.to_f32()
+            let word_hash = bloodshot.fract01(std.f32.sin((row_i.to_f32() * 31.7 + col_i.to_f32() * 17.3)) * 9187.1)
+            let word_on = if col_frac > 0.18 && col_frac < 0.80 && word_hash > 0.36 { 1.0f32 } else { 0.0f32 }
+            let bar_on = if (row_i % 5i32 == 0i32) && row_frac > 0.40 && row_frac < 0.49 && u > 0.20 && u < 0.80 { 0.55f32 } else { 0.0f32 }
+            let scan = 0.82 + 0.18 * std.f32.sin(v * 200.0)
+            let s_val = ui.clamp01((in_line * word_on * (0.65 + 0.35 * h2) + bar_on) * scan) * vig * 0.28
+            scroll_raw.set(x, y, s_val)
+
+            // 2. Crisp softly-defocused Nav-Hub tactical radar rings, crosshairs & alert pips!
+            let dx1 = u - 0.36
+            let dy1 = v - 0.42
+            let d1 = std.f32.sqrt(dx1 * dx1 + dy1 * dy1)
+            let ring1 = 1.0 - ui.clamp01(std.f32.abs(d1 - 0.14) / 0.011)
+            let ring1b = 1.0 - ui.clamp01(std.f32.abs(d1 - 0.07) / 0.009)
+            let cross1 = if (std.f32.abs(dx1) < 0.006 && std.f32.abs(dy1) < 0.18 && d1 > 0.035) ||
+                            (std.f32.abs(dy1) < 0.006 && std.f32.abs(dx1) < 0.18 && d1 > 0.035) { 0.70f32 } else { 0.0f32 }
+
+            let dx2 = u - 0.66
+            let dy2 = v - 0.56
+            let d2 = std.f32.sqrt(dx2 * dx2 + dy2 * dy2)
+            let ring2 = 1.0 - ui.clamp01(std.f32.abs(d2 - 0.10) / 0.010)
+            let dot2 = 1.0 - ui.clamp01(d2 / 0.020)
+
+            let dx3 = u - 0.64
+            let dy3 = v - 0.30
+            let d3 = std.f32.sqrt(dx3 * dx3 + dy3 * dy3)
+            let pip3 = 1.0 - ui.clamp01(std.f32.abs(d3 - 0.048) / 0.009)
+
+            let w_val = ui.clamp01(ring1 * 0.90 + ring1b * 0.68 + cross1 * 0.55 + ring2 * 0.85 + dot2 * 0.92 + pip3 * 0.78) * vig * 0.32
+            warn_raw.set(x, y, w_val)
+        }
+    }
+
+    // Light single-pass optical defocus blur -> clearly legible yet authentically projected light!
+    let scroll_soft = blur_field(scroll_raw)
+    let warn_soft = blur_field(warn_raw)
+    let s_map = scroll_soft.upload_linear(mut g)?.clamp()
+    let w_map = warn_soft.upload_linear(mut g)?.clamp()
+    (s_map, w_map)
+}
+
 /// True Bloodshot zero-snow aerospace optical canopy glass:
 ///   - `transmission: 1.0` (`clear >= 1.0` in `path.wgsl.inc` -> ZERO opaque white diffuse dots!)
 ///   - `roughness: 0.0` paired with `Trace3D.split_glass: true` -> deterministic reflections + clear view!
@@ -344,6 +470,7 @@ priv fn register_cockpit_meshes(mut g: bloodshot.Geometry3D) -> CockpitMeshes ne
     let (tink_a_rgb, tink_a_a) = load_sprite_pair(mut g, TINKERER_WAVE_A_PNG)?
     let (tink_b_rgb, tink_b_a) = load_sprite_pair(mut g, TINKERER_WAVE_B_PNG)?
     let (canopy_grime_alpha, canopy_normal) = bake_canopy_glass_maps(mut g)?
+    let (hud_scroll_alpha, hud_warn_alpha) = bake_hud_projection_maps(mut g)?
     CockpitMeshes {
         tub_walls: g.add(build_cockpit_tub())
         seat_frame: g.add(build_pilot_seat())
@@ -352,6 +479,8 @@ priv fn register_cockpit_meshes(mut g: bloodshot.Geometry3D) -> CockpitMeshes ne
         hud_amber: g.add(build_cockpit_hud_amber())
         pilot_card_fwd: g.add(build_billboard_card(0.58, false))
         pilot_card_flip: g.add(build_billboard_card(0.58, true))
+        hud_proj_card: g.add(build_billboard_card(0.46, false))
+        hud_warn_lights: g.add(build_hud_warn_lights())
         wren_card: g.add(build_billboard_card(0.36, false))
         wren_hud_bar: g.add(build_wren_hud_bar())
         canopy_frame_local: g.add(build_canopy_frame_hinged())
@@ -364,6 +493,7 @@ priv fn register_cockpit_meshes(mut g: bloodshot.Geometry3D) -> CockpitMeshes ne
         tink_a_rgb, tink_a_a
         tink_b_rgb, tink_b_a
         canopy_grime_alpha, canopy_normal
+        hud_scroll_alpha, hud_warn_alpha
     }
 }
 
@@ -497,6 +627,53 @@ priv fn emit_cockpit(
     emit_ship_part(mut s, cm.hud_cyan, hull_open, hull_close, hud_cyan_mat, "FV_Regulus_1_HUD_Cyan")
     emit_ship_part(mut s, cm.hud_amber, hull_open, hull_close, hud_amber_mat, "FV_Regulus_1_HUD_Amber")
     emit_ship_part(mut s, card_mesh, p0, p1, pilot_card_mat, "Capt_Nova_HD2D_Sprite")
+
+    // Blinking multi-zone crimson Nav-Hub warning lamps & dash reticle rings!
+    let warn_blink = 0.28 + 0.72 * (0.5 + 0.5 * std.f32.sin(t_film * 13.5))
+    let warn_lamp_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(3.8 * warn_blink, 0.28 * warn_blink, 0.14 * warn_blink)
+    }
+    emit_ship_part(mut s, cm.hud_warn_lights, hull_open, hull_close, warn_lamp_mat, "FV_Regulus_1_HUD_Warn_Lights")
+
+    // Classic Sci-Fi "projector on actor's face": soft-blurred scrolling cyan pre-flight telemetry
+    // text lines + blinking crimson Nav-Hub radar circles projected right across Nova in cockpit
+    // close-ups (Shot 2 Launch Prep `15.8..20.2 s` & Shot 5B FTL Intercut `30.2..34.0 s`)!
+    if (t_film >= 15.8 && t_film < 20.2) || (t_film >= 30.2 && t_film < 34.0) {
+        let scroll_shift = bloodshot.fract01(t_film * 0.42) * 0.08 - 0.04
+        let proj_scroll_local = bb_local.compose(bloodshot.Transform3D.at(vec(0.0, 0.18 + scroll_shift, 0.030)))
+        let scroll_gain = if t_film >= 30.2 { 3.2 } else { 2.2 + 0.85 * avionics_boot }
+        let scroll_mat = bloodshot.Material3D {
+            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+            emission: vec(0.28 * scroll_gain, 2.05 * scroll_gain, 2.95 * scroll_gain)
+            alpha_map: cm.hud_scroll_alpha
+            alpha_cutoff: 0.0
+            transparent_shadows: true
+        }
+        emit_ship_part(
+            mut s, cm.hud_proj_card,
+            hull_open.compose(proj_scroll_local), hull_close.compose(proj_scroll_local),
+            scroll_mat, "Capt_Nova_HUD_Telemetry_Proj",
+        )
+
+        let ring_pulse = 0.25 + 0.75 * (0.5 + 0.5 * std.f32.sin(t_film * 10.5))
+        let ring_rot = 0.18 * std.f32.sin(t_film * 2.2)
+        let proj_warn_local = bb_local.compose(
+            bloodshot.Transform3D.at(vec(0.0, 0.20, 0.042)).rotated_about(vec(0.0, 0.0, 1.0), ring_rot),
+        )
+        let warn_proj_mat = bloodshot.Material3D {
+            albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+            emission: vec(3.8 * ring_pulse, 0.30 * ring_pulse, 0.16 * ring_pulse)
+            alpha_map: cm.hud_warn_alpha
+            alpha_cutoff: 0.0
+            transparent_shadows: true
+        }
+        emit_ship_part(
+            mut s, cm.hud_proj_card,
+            hull_open.compose(proj_warn_local), hull_close.compose(proj_warn_local),
+            warn_proj_mat, "Capt_Nova_HUD_Warn_Proj",
+        )
+    }
 
     let hinge = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
     let c0 = hull_open.compose(bloodshot.Transform3D.at(hinge).pitch(-canopy_open_rad))
