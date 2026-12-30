@@ -1,0 +1,149 @@
+/// Modular 3D camera path rig supporting procedural spline keyframes AND pluggable
+/// external motion-vector / optical-flow / physics-simulation offsets.
+/// Any future reference-clip optical-flow extractor (e.g. from G:\AgentHome\Referenz)
+/// or rigid-body flight solver can emit a `Vec<CameraKeyframe>` or `ExternalMotionSample`
+/// directly into this rig without changing shot painting code.
+namespace bloodshot.intro
+
+/// One timed camera waypoint in world space (or ship-relative frame when attached).
+@derive(Copy)
+priv struct CameraKeyframe {
+    priv t_s: f32
+    priv eye: bloodshot.V3
+    priv target: bloodshot.V3
+    priv focal_m: f32
+    priv f_stop: f32
+    priv roll_deg: f32
+}
+
+/// Pluggable external camera perturbation — driven either by baked optical-flow
+/// motion vectors from a reference clip or by live flight-physics acceleration /
+/// atmospheric turbulence impulses.
+@derive(Copy)
+priv struct ExternalMotionSample {
+    priv offset: bloodshot.CameraOffset
+    priv fov_delta_m: f32
+}
+
+priv fn zero_external_motion() -> ExternalMotionSample {
+    ExternalMotionSample {
+        offset: bloodshot.CameraOffset {}
+        fov_delta_m: 0.0
+    }
+}
+
+/// Catmull-Rom interpolation between four 3D points at parameter `u` in `[0, 1]`.
+priv fn catmull_rom_v3(
+    p0: bloodshot.V3,
+    p1: bloodshot.V3,
+    p2: bloodshot.V3,
+    p3: bloodshot.V3,
+    u: f32,
+) -> bloodshot.V3 {
+    let u2 = u * u
+    let u3 = u2 * u
+    let c0 = p1.mul(2.0)
+    let c1 = p2.sub(p0).mul(u)
+    let c2 = p0.mul(2.0).sub(p1.mul(5.0)).add(p2.mul(4.0)).sub(p3).mul(u2)
+    let c3 = p0.mul(-1.0).add(p1.mul(3.0)).sub(p2.mul(3.0)).add(p3).mul(u3)
+    c0.add(c1).add(c2).add(c3).mul(0.5)
+}
+
+/// Evaluate a sorted keyframe track with smooth Catmull-Rom eye/target splines
+/// and linear focal/f-stop/roll blending, then apply optional external motion
+/// (optical-flow camera path or physics turbulence).
+priv fn sample_camera_track(
+    keys: [CameraKeyframe],
+    t_s: f32,
+    ext: ExternalMotionSample,
+) -> bloodshot.Camera3D {
+    let n = keys.len
+    if n == 0u64 {
+        return bloodshot.Camera3D.photograph(vec(0.0, 2.0, -8.0), vec(0.0, 1.0, 0.0), 8.0, 0.024, 0.035, 5.6)
+    }
+    let last = n - 1u64
+    let idx: u64 = 0u64
+    while idx + 1u64 < n && keys[idx + 1u64].t_s <= t_s {
+        idx += 1u64
+    }
+    let k1 = keys[idx]
+    let k2 = if idx < last { keys[idx + 1u64] } else { k1 }
+    let span = k2.t_s - k1.t_s
+    let u = if span > 1.0e-5 { ui.clamp01((t_s - k1.t_s) / span) } else { 0.0 }
+
+    let k0 = if idx > 0u64 { keys[idx - 1u64] } else { k1 }
+    let k3 = if idx + 2u64 < n { keys[idx + 2u64] } else { k2 }
+
+    let eye = catmull_rom_v3(k0.eye, k1.eye, k2.eye, k3.eye, u)
+    let aim = catmull_rom_v3(k0.target, k1.target, k2.target, k3.target, u)
+    let focal = std.num.max<f32>(0.016, k1.focal_m + (k2.focal_m - k1.focal_m) * u + ext.fov_delta_m)
+    let fstop = std.num.max<f32>(1.8, k1.f_stop + (k2.f_stop - k1.f_stop) * u)
+    let roll = k1.roll_deg + (k2.roll_deg - k1.roll_deg) * u
+    let dist = std.num.max<f32>(0.35, eye.distance(aim))
+
+    let base_cam = bloodshot.Camera3D {
+        roll_deg: roll
+        ..bloodshot.Camera3D.photograph(eye, aim, dist, 0.024, focal, fstop)
+    }
+    base_cam.moved(ext.offset)
+}
+
+/// Evaluate physical turbulence + impact impulse camera motion (e.g. canopy latch thump,
+/// hangar thruster ignition shudder, or atmospheric re-entry plasma buffeting).
+priv fn evaluate_physics_camera_motion(t_film: f32, shot: u8) -> ExternalMotionSample {
+    let tf = t_film.to_f64()
+    if shot == 2u8 {
+        // Shot 2 (Cockpit & Canopy): crisp mechanical thump right at canopy latch (`18.40 s`).
+        let latch_hit = bloodshot.CameraImpulse {
+            at_s: 18.40
+            peak: bloodshot.CameraOffset { lift: -0.018, tilt_deg: -0.45, roll_deg: 0.22 }
+            hz: 4.5
+            half_life_s: 0.09
+        }.at(tf)
+        let idle_breath = bloodshot.Handheld {
+            range: bloodshot.CameraOffset { truck: 0.005, lift: 0.004, roll_deg: 0.10 }
+            seed: 101u32
+            pace: 0.65
+        }.at(tf)
+        return ExternalMotionSample { offset: latch_hit.add(idle_breath), fov_delta_m: 0.0 }
+    }
+    if shot == 3u8 {
+        // Shot 3 (Hangar pad liftoff): heavy deck-rumble impulse as main engines ignite (`20.05 s`).
+        let ign_hit = bloodshot.CameraImpulse {
+            at_s: 20.05
+            peak: bloodshot.CameraOffset { lift: 0.045, tilt_deg: 0.55, roll_deg: -0.35 }
+            hz: 3.8
+            half_life_s: 0.20
+        }.at(tf)
+        return ExternalMotionSample { offset: ign_hit, fov_delta_m: 0.0 }
+    }
+    if shot == 5u8 {
+        // Shot 5 (Cockpit FTL Ignition): intensifying turbine vibration that goes dead-still
+        // during the 0.50 s vacuum silence (`33.40..33.90 s`)!
+        let calm = 1.0 - ui.clamp01((t_film - 33.25) / 0.20)
+        let buffet = bloodshot.Handheld {
+            range: bloodshot.CameraOffset {
+                truck: 0.015 * calm, lift: 0.016 * calm, dolly: 0.008 * calm
+                pan_deg: 0.36 * calm, tilt_deg: 0.45 * calm, roll_deg: 0.95 * calm
+            }
+            seed: 509u32
+            pace: 4.4
+        }.at(tf)
+        return ExternalMotionSample { offset: buffet, fov_delta_m: 0.0 }
+    }
+    if shot == 6u8 && t_film >= 41.40 {
+        // Shot 6C (Exterior Re-Entry Plasma Climax): aerodynamic tracking shake that settles
+        // cleanly for the final 3.0 s End Card hold (`43.40..46.40 s`).
+        let decay = 1.0 - ui.clamp01((t_film - 43.20) / 1.40)
+        let buffet = bloodshot.Handheld {
+            range: bloodshot.CameraOffset {
+                truck: 0.08 * decay, lift: 0.07 * decay
+                pan_deg: 0.32 * decay, tilt_deg: 0.38 * decay, roll_deg: 0.78 * decay
+            }
+            seed: 617u32
+            pace: 3.4
+        }.at(tf)
+        return ExternalMotionSample { offset: buffet, fov_delta_m: 0.0 }
+    }
+    zero_external_motion()
+}

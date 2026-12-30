@@ -1,0 +1,262 @@
+/// FREEPORT VECTOR — Option B 6-Act Director's Cut Cinema Audio (46.400 s @ 60 fps = 2784 f):
+///   - Custom 100% original 6-act Amiga ProTracker overture (`freeport_intro_overture.mod` ->
+///     `overture.wav`, exact 120 -> 150 -> 120 BPM integer-frame grid, 0.000 ms drift!).
+///   - Heavy Hollywood procedural spaceship DSP (`BraamHorn`, `ReeseBass`, `CinemaDrum`,
+///     `TensionRiser`, `ModalMaterial.Metal`, stereo Doppler flybys & flak shockwaves).
+namespace bloodshot.intro
+
+priv const FILM_DURATION_MS: u64 = 46400
+
+// Act I (0.000..6.000 s | 120 BPM): Clean Sci-Fi Title Sequence ("TRETBOOT PRÄSENTIERT" -> "FREEPORT VECTOR").
+priv const BEAT_PRESENTS_MS: u64 = 250
+priv const BEAT_FREEPORT_MS: u64 = 2000
+priv const BEAT_VECTOR_MS: u64 = 2500
+priv const BEAT_CHYRON_IN_MS: u64 = 7200     // "BLOCKADE - KESTREL STATION" series chyron over Shot 1!
+priv const BEAT_CHYRON_OUT_MS: u64 = 12600
+
+// Declared hard editorial cuts locked to exact integer 60-fps ProTracker pattern boundaries!
+priv const CUT_APPROACH_MS: u64 = 6000       // Shot 1 (6.0..16.0 s): CPC Armada Flyby & Station Rush-Zoom
+priv const CUT_COCKPIT_MS: u64 = 16000       // Shot 2 (16.0..20.0 s): HD-2D Nova Cockpit & Split-Glass Canopy Seal
+priv const CUT_HANGAR_MS: u64 = 20000        // Shot 3A (20.0..22.0 s): Blast Doors Grinding Open & Emergency Liftoff
+priv const CUT_BAY_MS: u64 = 22000           // Shot 3B (22.0..24.0 s): Full-Afterburner Launch Between Parting Doors
+priv const CUT_FLEET_MS: u64 = 24000         // Shot 4 (24.0..30.4 s @ 150 BPM): CPC Blockade Gauntlet CLIMAX!
+priv const CUT_JUMP_COCKPIT_MS: u64 = 30400  // Shot 5 (30.4..33.9 s): Cockpit FTL Spool & 0.50 s Vacuum Drop!
+priv const CUT_NEW_SECTOR_MS: u64 = 33900    // Shot 6A (33.9..38.4 s): Arrival in Kestrel Rim (Vespera-IV) & Wren Unclamp
+priv const CUT_WREN_WAVE_MS: u64 = 38400     // Shot 6B (38.4..41.4 s): Wren Optical Canopy Close-Up — Gritty Toolbelt Tinkerer Waves!
+priv const CUT_REENTRY_MS: u64 = 41400       // Shot 6C (41.4..46.4 s): Side-Profile Nova Atmospheric Re-Entry & End Card!
+
+// Key action beats inside 3D shots.
+priv const BEAT_CANOPY_LOCK_MS: u64 = 18400
+priv const BEAT_FTL_FLASH_MS: u64 = 33400
+priv const BEAT_WREN_MS: u64 = 36200
+priv const END_CARD_MS: u64 = 43400
+
+// Assets (repo-root relative — 100% original composed overture + sprites + SIL-OFL Sci-Fi fonts).
+priv const THEME_WAV: str = "src/examples/flagship/intro/assets/overture.wav"
+priv const NOVA_FRONT_PNG: str = "src/examples/flagship/intro/assets/nova_front.png"
+priv const NOVA_QTR_PNG: str = "src/examples/flagship/intro/assets/nova_qtr.png"
+priv const NOVA_SIDE_PNG: str = "src/examples/flagship/intro/assets/nova_side.png"
+priv const NOVA_BACK_PNG: str = "src/examples/flagship/intro/assets/nova_back.png"
+priv const TINKERER_WAVE_A_PNG: str = "src/examples/flagship/intro/assets/tinkerer_wave_a.png"
+priv const TINKERER_WAVE_B_PNG: str = "src/examples/flagship/intro/assets/tinkerer_wave_b.png"
+priv const CHAKRA_BOLD_TTF: str = "src/examples/flagship/intro/assets/ChakraPetch-Bold.ttf"
+priv const SHARETECH_MONO_TTF: str = "src/examples/flagship/intro/assets/ShareTechMono-Regular.ttf"
+
+// Registered custom Sci-Fi font face slots (`>= ui.FACE_USER`).
+priv const FACE_SCIFI_BOLD: u8 = 20u8
+priv const FACE_SCIFI_MONO: u8 = 21u8
+
+priv fn theme_clip(theme_path: str) -> bloodshot.AudioClip {
+    bloodshot.AudioClip {
+        gain_db: -3.2
+        start_ns: bloodshot.ms(0)
+        fade_in_ns: bloodshot.ms(220)
+        fade_out_ns: bloodshot.ms(900)
+        src_out_ns: .Some(bloodshot.ms(FILM_DURATION_MS))
+        ..bloodshot.AudioClip.single(theme_path)
+    }
+}
+
+priv fn mix_stereo_frame(mut tr: audio.sfx.Track, fi: u64, l: f32, r: f32) {
+    let total = tr.frames()
+    if fi >= total { return }
+    let idx = fi * 2
+    tr.samples[idx] = tr.samples[idx] + l
+    tr.samples[idx + 1] = tr.samples[idx + 1] + r
+}
+
+priv fn add_braam_horn(
+    mut tr: audio.sfx.Track,
+    at_ms: u64,
+    freq_hz: f32,
+    dur_ms: u64,
+    swell_ms: f32,
+    grit: f32,
+    dissonant_st: f32,
+    gain: f32,
+) {
+    let start = audio.ns_to_frame(bloodshot.ms(at_ms), tr.sample_rate)
+    let hold = audio.ns_to_frame(bloodshot.ms(dur_ms), tr.sample_rate)
+    let tail = audio.ns_to_frame(bloodshot.ms(1400), tr.sample_rate)
+    let br = audio.BraamHorn.new()
+    br.set_character(0.55, 0.82, 0.35)
+    br.trigger(freq_hz, 1.0, hold, swell_ms, grit, dissonant_st, 0.65)
+    let total_n = hold + tail
+    for i in 0..total_n {
+        if (i & 63u64) == 0u64 { br.update_quantum() }
+        let (dl, dr, rl, rr) = br.step()
+        mix_stereo_frame(mut tr, start + i, (dl + rl * 0.45) * gain, (dr + rr * 0.45) * gain)
+    }
+}
+
+priv fn add_reese_drone(
+    mut tr: audio.sfx.Track,
+    at_ms: u64,
+    hz_start: f32,
+    hz_end: f32,
+    dur_ms: u64,
+    attack_ms: f32,
+    release_ms: f32,
+    cutoff_hz: f32,
+    grit: f32,
+    gain: f32,
+) {
+    let start = audio.ns_to_frame(bloodshot.ms(at_ms), tr.sample_rate)
+    let hold = audio.ns_to_frame(bloodshot.ms(dur_ms), tr.sample_rate)
+    let tail = audio.ns_to_frame(bloodshot.ms(release_ms.to_u64() + 250u64), tr.sample_rate)
+    let rb = audio.ReeseBass.new()
+    rb.set_tone(audio.ReeseTone { cutoff_hz, resonance: 0.28, grit, ..audio.ReeseTone {} })
+    rb.trigger(hz_start, 0.95, hold, 40.0, attack_ms, release_ms, 0.0)
+    let glide_at = hold / 5u64
+    let glide_ms = (dur_ms.to_f32() * 0.72)
+    let total_n = hold + tail
+    for i in 0..total_n {
+        if i == glide_at && (hz_end - hz_start).abs() > 1.0 {
+            rb.trigger(hz_end, 1.0, hold - i, glide_ms, 20.0, release_ms, 0.0)
+        }
+        if (i & 63u64) == 0u64 { rb.update_quantum() }
+        let (sl, sr) = rb.step()
+        mix_stereo_frame(mut tr, start + i, sl * gain, sr * gain)
+    }
+}
+
+priv fn add_cinema_boom(
+    mut tr: audio.sfx.Track,
+    at_ms: u64,
+    root_hz: f32,
+    decay_ms: f32,
+    punch: f32,
+    grit: f32,
+    gain: f32,
+    seed: u64,
+) {
+    let start = audio.ns_to_frame(bloodshot.ms(at_ms), tr.sample_rate)
+    let total_n = audio.ns_to_frame(bloodshot.ms(decay_ms.to_u64() + 600u64), tr.sample_rate)
+    let dm = audio.CinemaDrum.new()
+    dm.trigger(root_hz, 1.10, decay_ms, punch, grit, 0.65, seed, audio.SubPhaseLock {})
+    for i in 0..total_n {
+        let (dl, dr, rl, rr) = dm.step(false)
+        mix_stereo_frame(mut tr, start + i, (dl + rl * 0.40) * gain, (dr + rr * 0.40) * gain)
+    }
+}
+
+priv fn add_tension_riser(mut tr: audio.sfx.Track, at_ms: u64, dur_ms: u64, bright: f32, gain: f32, seed: u64) {
+    let start = audio.ns_to_frame(bloodshot.ms(at_ms), tr.sample_rate)
+    let n = audio.ns_to_frame(bloodshot.ms(dur_ms), tr.sample_rate)
+    let rs = audio.TensionRiser.new()
+    rs.trigger(n, 1.0, bright, seed)
+    for i in 0..n {
+        if (i & 63u64) == 0u64 { rs.update_quantum() }
+        let (sl, sr) = rs.step()
+        mix_stereo_frame(mut tr, start + i, sl * gain, sr * gain)
+    }
+}
+
+priv fn add_turbolaser_shot(mut tr: audio.sfx.Track, at_ms: u64, pan: f32, pitch_hi: f64, gain: f64) {
+    let t0 = bloodshot.ms(at_ms)
+    tr.strike(t0, audio.sfx.ModalMaterial.Metal, pitch_hi * 0.9, 65.0, 1.35, pan, gain * 0.65)
+    tr.sweep(t0, 210.0, pitch_hi, 145.0, 1.9, pan, -pan * 0.6, gain * 0.52)
+    tr.whoosh(t0, 160.0, 950.0, 220.0, pan, -pan * 0.7, audio.sfx.FoleyLevel.Accent)
+}
+
+priv fn render_foley(wav_path: str) -> bloodshot.AudioClip needs { std.sys.Fs } fails { bloodshot.Error } {
+    let dur_ns = bloodshot.ms(FILM_DURATION_MS)
+    let tr = audio.sfx.Track.new(dur_ns, 48000u32)
+
+    // ── Act I (0.000..6.000 s): TRETBOOT PRÄSENTIERT -> FREEPORT VECTOR ────────────────────
+    tr.strike(bloodshot.ms(BEAT_PRESENTS_MS), audio.sfx.ModalMaterial.Glass, 587.33, 300.0, 0.85, 0.0, 0.14)
+    tr.strike(bloodshot.ms(BEAT_FREEPORT_MS), audio.sfx.ModalMaterial.Glass, 739.99, 280.0, 0.92, -0.18, 0.16)
+    tr.strike(bloodshot.ms(BEAT_VECTOR_MS), audio.sfx.ModalMaterial.Glass, 880.0, 320.0, 1.0, 0.18, 0.18)
+    add_cinema_boom(mut tr, BEAT_VECTOR_MS, 42.0, 900.0, 0.44, 0.25, 0.30, 11u64)
+
+    // ── Act II (6.000..16.000 s): CPC Armada Flyby & Blockade Kestrel Station Rush-Zoom! ───
+    add_cinema_boom(mut tr, CUT_APPROACH_MS, 36.0, 1400.0, 0.78, 0.50, 0.66, 17u64)
+    add_braam_horn(mut tr, 6060, 46.2, 2600, 260.0, 0.72, 1.0, 0.56)
+    // Heavy CPC-Vanguard corvette close Doppler pass left -> right!
+    tr.whoosh(bloodshot.ms(6750), 1950.0, 140.0, 760.0, -0.86, 0.86, audio.sfx.FoleyLevel.Hero)
+    add_turbolaser_shot(mut tr, 8150, -0.58, 1620.0, 0.40)
+    add_turbolaser_shot(mut tr, 8850,  0.62, 1480.0, 0.42)
+    // Orbital station upper-hull impact shockwave + second menacing CPC-Aegis Braam!
+    add_cinema_boom(mut tr, 9600, 44.0, 950.0, 0.82, 0.60, 0.54, 19u64)
+    add_braam_horn(mut tr, 10020, 41.2, 2400, 220.0, 0.76, 1.0, 0.52)
+    tr.whoosh(bloodshot.ms(11200), 1700.0, 170.0, 880.0, 0.78, -0.78, audio.sfx.FoleyLevel.Hero)
+    add_turbolaser_shot(mut tr, 12400, -0.45, 1740.0, 0.40)
+    // Dramatic 1.8 s rush-zoom straight into the glowing hangar doors!
+    add_tension_riser(mut tr, 14100, 1850, 0.84, 0.44, 21u64)
+
+    // ── Act IIIA (16.000..20.000 s): Cut Inside — Optical Canopy Seal & Blast Doors Crack! ─
+    tr.friction(bloodshot.ms(16500), 1860.0, 210.0, 440.0, -0.26, 0.26, 0.20)
+    tr.sweep(bloodshot.ms(16550), 1820.0, 460.0, 145.0, 2.8, 0.0, 0.0, 0.24)
+    tr.strike(bloodshot.ms(BEAT_CANOPY_LOCK_MS), audio.sfx.ModalMaterial.Metal, 152.0, 240.0, 0.88, -0.14, 0.58)
+    tr.strike(bloodshot.ms(BEAT_CANOPY_LOCK_MS + 52), audio.sfx.ModalMaterial.Metal, 304.0, 190.0, 1.12, 0.14, 0.44)
+    add_cinema_boom(mut tr, BEAT_CANOPY_LOCK_MS, 52.0, 460.0, 0.74, 0.36, 0.46, 23u64)
+    tr.add_harmonic_tick(18.620, 880.0, -0.12, -15.5)
+    tr.add_harmonic_tick(18.740, 1174.66, 0.12, -15.0)
+    tr.add_harmonic_tick(18.860, 1479.98, 0.00, -15.0)
+
+    // Colossal Hangar Blast Doors Grinding Slowly Open (19.00..23.60 s = 4.6 s heavy steel!)
+    tr.strike(bloodshot.ms(19000), audio.sfx.ModalMaterial.Metal, 68.0, 560.0, 0.65, 0.0, 0.68)
+    add_cinema_boom(mut tr, 19020, 34.0, 1150.0, 0.62, 0.50, 0.52, 31u64)
+    add_reese_drone(mut tr, 19060, 30.0, 42.0, 4520, 320.0, 440.0, 230.0, 0.66, 0.44)
+    tr.friction(bloodshot.ms(19120), 4450.0, 105.0, 190.0, -0.60, 0.60, 0.32)
+    tr.strike(bloodshot.ms(23580), audio.sfx.ModalMaterial.Metal, 78.0, 480.0, 0.74, 0.0, 0.54)
+
+    // ── Act IIIB (20.000..24.000 s): Emergency Liftoff & Afterburner Bay Launch Sprint! ───
+    add_cinema_boom(mut tr, CUT_HANGAR_MS, 44.0, 1250.0, 0.88, 0.56, 0.74, 47u64)
+    add_reese_drone(mut tr, 20080, 44.0, 92.0, 3850, 240.0, 520.0, 580.0, 0.62, 0.52)
+    tr.whoosh(bloodshot.ms(20850), 2100.0, 130.0, 740.0, -0.64, 0.68, audio.sfx.FoleyLevel.Hero)
+    add_cinema_boom(mut tr, CUT_BAY_MS, 48.0, 880.0, 0.80, 0.48, 0.58, 53u64)
+    tr.whoosh(bloodshot.ms(22150), 1750.0, 190.0, 1080.0, -0.78, 0.78, audio.sfx.FoleyLevel.Hero)
+
+    // ── Act IV (24.000..30.400 s @ 150 BPM): CPC Blockade Gauntlet CLIMAX! ─────────────────
+    add_cinema_boom(mut tr, CUT_FLEET_MS, 36.0, 1650.0, 0.92, 0.66, 0.82, 59u64)
+    add_braam_horn(mut tr, 24040, 44.0, 2800, 240.0, 0.78, 1.0, 0.62)
+    // Dense 10-bolt stereo turbolaser barrage + 4 near-miss flak explosion shockwaves!
+    add_turbolaser_shot(mut tr, 24450, -0.72, 1680.0, 0.46)
+    add_turbolaser_shot(mut tr, 24920,  0.66, 1520.0, 0.46)
+    add_cinema_boom(mut tr, 25150, 46.0, 780.0, 0.86, 0.70, 0.60, 61u64)
+    add_turbolaser_shot(mut tr, 25620, -0.56, 1840.0, 0.46)
+    add_turbolaser_shot(mut tr, 26180,  0.74, 1460.0, 0.48)
+    add_cinema_boom(mut tr, 26720, 40.0, 880.0, 0.90, 0.74, 0.66, 67u64)
+    tr.whoosh(bloodshot.ms(27050), 1200.0, 220.0, 1180.0, -0.82, 0.82, audio.sfx.FoleyLevel.Hero)
+    add_turbolaser_shot(mut tr, 27420, -0.64, 1760.0, 0.46)
+    add_turbolaser_shot(mut tr, 27960,  0.58, 1600.0, 0.48)
+    add_cinema_boom(mut tr, 28340, 44.0, 840.0, 0.88, 0.72, 0.64, 71u64)
+    add_turbolaser_shot(mut tr, 28840, -0.70, 1880.0, 0.46)
+    add_turbolaser_shot(mut tr, 29320,  0.64, 1540.0, 0.46)
+    add_cinema_boom(mut tr, 29620, 38.0, 900.0, 0.92, 0.74, 0.66, 73u64)
+    add_turbolaser_shot(mut tr, 29960, -0.42, 1720.0, 0.44)
+
+    // ── Act V (30.400..33.900 s): Cockpit Intercut — FTL Charge & 0.50 s Vacuum Drop! ────
+    tr.add_harmonic_tick(30.480, 1380.0, -0.14, -14.5)
+    tr.add_harmonic_tick(30.620, 1760.0,  0.14, -14.5)
+    add_tension_riser(mut tr, 30460, 2920, 0.94, 0.60, 79u64)
+    add_reese_drone(mut tr, 30520, 50.0, 235.0, 2840, 160.0, 220.0, 1080.0, 0.74, 0.56)
+    // Pure 0.50 s vacuum stillness (`33.40..33.90 s`) shattered by COLOSSAL FTL COLLAPSE!
+    add_cinema_boom(mut tr, CUT_NEW_SECTOR_MS, 32.0, 1650.0, 0.98, 0.76, 0.92, 83u64)
+    add_braam_horn(mut tr, CUT_NEW_SECTOR_MS, 55.0, 950, 70.0, 0.70, 0.0, 0.54)
+
+    // ── Act VI (33.900..46.400 s): Kestrel Rim, Wren Tinkerer Wave & Atmospheric Re-Entry! ─
+    // Wren mechanical clamp release & agile escort boost (`36.20 s`)
+    tr.strike(bloodshot.ms(BEAT_WREN_MS), audio.sfx.ModalMaterial.Metal, 420.0, 210.0, 1.15, 0.22, 0.48)
+    tr.whoosh(bloodshot.ms(36340), 1750.0, 260.0, 920.0, 0.14, 0.78, audio.sfx.FoleyLevel.Hero)
+    // Playful 3-note Tiny Tinkerer comms salute chirp as he waves from Wren (`38.4..41.4 s`)!
+    tr.add_harmonic_tick(38.750, 1046.50, 0.14, -14.5)
+    tr.add_harmonic_tick(38.900, 1318.51, 0.18, -14.0)
+    tr.add_harmonic_tick(39.060, 1567.98, 0.22, -13.5)
+    tr.whoosh(bloodshot.ms(40150), 1250.0, 320.0, 1120.0, -0.35, 0.72, audio.sfx.FoleyLevel.Bed)
+    // Hero Atmospheric Re-Entry plasma bow-shock roar (`41.4..45.6 s`)
+    add_cinema_boom(mut tr, CUT_REENTRY_MS, 46.0, 980.0, 0.68, 0.36, 0.52, 97u64)
+    add_reese_drone(mut tr, 41480, 46.0, 58.0, 3400, 420.0, 720.0, 420.0, 0.52, 0.42)
+    tr.friction(bloodshot.ms(41520), 3600.0, 230.0, 700.0, -0.38, 0.38, 0.24)
+    tr.whoosh(bloodshot.ms(41600), 3400.0, 165.0, 560.0, -0.32, 0.42, audio.sfx.FoleyLevel.Bed)
+
+    tr.add_early_reflections(0.22)
+
+    bloodshot.write_wav_i16(wav_path, tr.master_clean(-17.5, -2.0))?
+    bloodshot.AudioClip {
+        gain_db: -3.0
+        fade_out_ns: bloodshot.ms(850)
+        ..bloodshot.AudioClip.single(wav_path)
+    }
+}
