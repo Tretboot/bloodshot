@@ -486,3 +486,17 @@ priv fn draw_end_card(t_ns: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloo
         t_ns
     })
 }
+
+/// Crisp, non-muddy 90s LaserDisc / Sony PVM micro-scanline sheen for the `ova480` render tier:
+/// adds tactile analog texture across 480p frames (only 160 subtle quads, zero motion flicker)
+/// while keeping text, ship silhouettes, and AgX halation razor-legible.
+priv fn draw_ova_scanline_sheen(mut stage: bloodshot.Stage) {
+    let cv = stage.canvas
+    let step = cv.h / 160.0
+    let line_h = std.num.max<f32>(1.0, step * 0.34)
+    let ink = ui.Color.srgb(4u8, 8u8, 18u8, 0.055)
+    for i in 0u32..160u32 {
+        let y = cv.y + i.to_f32() * step
+        fill_rect_solid(mut stage, cv.x, y, cv.w, line_h, ink)
+    }
+}

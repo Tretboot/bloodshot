@@ -1,0 +1,556 @@
+/// Intro v2 Physical Simulation FX:
+///   1. Hangar Cryogenic Coolant Pipe + `PuffJet` ground-hugging cold vapor mist +
+///      radial thruster downwash swirl across the steel hangar deck during Shot 3 liftoff!
+///   2. Deterministic 3D `RigidWorld` / `RigidTrack` Crash-Landing Cargo Bay Chaos
+///      (`Shot 7`, `43.40..46.40 s` behind the End Card, toggleable via `--set crash_cargo=on|off`)
+///      bridging directly into Mission 1 of FREEPORT VECTOR ("Cargo Barricade")!
+namespace bloodshot.intro
+
+priv const CARGO_BAY_ORIGIN: bloodshot.V3 = bloodshot.V3 { x: -420.0, y: 0.0, z: 0.0 }
+priv const CRATE_BODY_COUNT: u32 = 12u32
+priv const STRUT_BODY_COUNT: u32 = 4u32
+
+@derive(Copy)
+priv enum CrateStyle {
+    Alloy
+    PlasmaBarrel
+    SmuggleLoot
+    BallastBlock
+    TurretPod
+}
+
+priv struct SimAssets {
+    priv cryo_pipe_mesh: bloodshot.MeshId
+    priv falling_strut_mesh: bloodshot.MeshId
+    priv ember_spark_mesh: bloodshot.MeshId
+    priv cargo_bay_room: bloodshot.MeshId
+    priv cargo_bay_klaxon: bloodshot.MeshId
+    priv alloy_crate_mesh: bloodshot.MeshId
+    priv plasma_barrel_mesh: bloodshot.MeshId
+    priv loot_case_mesh: bloodshot.MeshId
+    priv ballast_block_mesh: bloodshot.MeshId
+    priv turret_pod_mesh: bloodshot.MeshId
+    priv crate_styles: Vec<CrateStyle>
+    priv cargo_track: bloodshot.RigidTrack
+    priv strut_track: bloodshot.RigidTrack
+}
+
+priv fn build_falling_strut_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Heavy 4.4 m flanged I-beam steel hangar girder that shears off the ceiling during escape!
+    m.push_beveled_aabb(vec(-2.2, -0.18, -0.22), vec(2.2, 0.18, 0.22), 0.03, 1)
+    m.push_beveled_aabb(vec(-2.15, 0.16, -0.32), vec(2.15, 0.26, 0.32), 0.02, 1)
+    m.push_beveled_aabb(vec(-2.15, -0.26, -0.32), vec(2.15, -0.16, 0.32), 0.02, 1)
+    m
+}
+
+priv fn build_ember_spark_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-0.04, -0.04, -0.22), vec(0.04, 0.04, 0.22), 0.015, 1)
+    m
+}
+
+/// Pre-bakes a deterministic 3D `RigidTrack` (`0..4.2 s` mapped to `20.0..24.2 s`) of 4 heavy
+/// overhead hangar steel struts snapping loose, spinning downward, and crashing onto the deck
+/// along the flanks of FV Regulus-1's escape lane!
+priv fn bake_hangar_collapse_track() -> bloodshot.RigidTrack {
+    let w = bloodshot.RigidWorld.new(bloodshot.RigidConfig {
+        gravity: vec(0.0, -11.5, 0.0)
+        substep_hz: 120u32
+        ..bloodshot.RigidConfig {}
+    })
+    w.push_plane(bloodshot.StaticPlane { normal: vec(0.0, 1.0, 0.0), offset: 0.0, surface: .Steel })
+    w.push_plane(bloodshot.StaticPlane { normal: vec(1.0, 0.0, 0.0), offset: -15.6, surface: .Steel })
+    w.push_plane(bloodshot.StaticPlane { normal: vec(-1.0, 0.0, 0.0), offset: -15.6, surface: .Steel })
+
+    let starts = [
+        vec(5.8, 10.4, 3.2),
+        vec(-6.0, 10.6, 7.6),
+        vec(5.4, 10.5, 11.8),
+        vec(-5.2, 10.4, 14.8),
+    ]
+    let vels = [
+        vec(-0.55, -2.2, 0.65),
+        vec(0.60, -1.6, 0.85),
+        vec(-0.45, -1.1, 0.90),
+        vec(0.50, -0.8, 0.70),
+    ]
+    let omegas = [
+        vec(1.4, 0.6, 2.6),
+        vec(-1.6, -0.5, -2.3),
+        vec(1.8, 0.7, 2.9),
+        vec(-1.3, 0.8, -2.5),
+    ]
+    for i in 0u64..4u64 {
+        let _ = w.push_body(bloodshot.BodySpec {
+            position: starts[i]
+            velocity: vels[i]
+            angular_velocity: omegas[i]
+            mass: 180.0
+            linear_damping: 0.02
+            angular_damping: 0.05
+            colliders: [
+                bloodshot.RigidCollider {
+                    shape: .Obb { half: vec(2.2, 0.26, 0.32) }
+                    surface: .Steel
+                    friction_scale: 0.75
+                    restitution_scale: 1.35
+                }
+            ]
+        })
+    }
+    w.bake(4.2, 60u32)
+}
+
+priv fn build_cryo_pipe_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Starboard & port overhead-to-floor pressurized cryogenic feed conduits with vent nozzle collars!
+    m.push_tube(vec(8.6, 5.8, -4.4), vec(6.6, 2.3, -4.4), bloodshot.TubeOptions { r0: 0.16, r1: 0.16, segments: 14, cap: true })
+    m.push_tube(vec(6.6, 2.3, -4.4), vec(6.2, 2.15, -4.4), bloodshot.TubeOptions { r0: 0.22, r1: 0.19, segments: 14, cap: true })
+    m.push_tube(vec(-8.6, 5.6, -5.2), vec(-6.6, 2.1, -5.2), bloodshot.TubeOptions { r0: 0.16, r1: 0.16, segments: 14, cap: true })
+    m.push_tube(vec(-6.6, 2.1, -5.2), vec(-6.2, 1.95, -5.2), bloodshot.TubeOptions { r0: 0.22, r1: 0.19, segments: 14, cap: true })
+    m
+}
+
+priv fn build_cargo_bay_room() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // Enclosed MV Kestrel-7 steel freighter cargo deck (`9.0 m x 4.4 m x 7.2 m`) with structural wall ribs!
+    m.push_box_world_uv(vec(-4.8, -0.35, -3.8), vec(4.8, 0.0, 3.8), 0.35)
+    m.push_box_world_uv(vec(-4.8, 4.2, -3.8), vec(4.8, 4.6, 3.8), 0.35)
+    m.push_box_world_uv(vec(-5.0, -0.2, -3.8), vec(-4.5, 4.4, 3.8), 0.30)
+    m.push_box_world_uv(vec(4.5, -0.2, -3.8), vec(5.0, 4.4, 3.8), 0.30)
+    m.push_box_world_uv(vec(-4.8, -0.2, -4.0), vec(4.8, 4.4, -3.5), 0.30)
+    let rib_xs = [-3.2f32, -1.6f32, 0.0f32, 1.6f32, 3.2f32]
+    for rx in rib_xs {
+        m.push_beveled_aabb(vec(rx - 0.14, 0.0, -3.5), vec(rx + 0.14, 4.2, -3.18), 0.03, 1)
+        m.push_beveled_aabb(vec(rx - 0.14, 3.92, -3.5), vec(rx + 0.14, 4.2, 3.5), 0.03, 1)
+    }
+    m
+}
+
+priv fn build_cargo_bay_klaxon() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-3.4, 3.72, -3.12), vec(-2.6, 3.90, -2.98), 0.02, 1)
+    m.push_beveled_aabb(vec(2.6, 3.72, -3.12), vec(3.4, 3.90, -2.98), 0.02, 1)
+    m.push_beveled_aabb(vec(-0.55, 3.76, -3.12), vec(0.55, 3.92, -2.98), 0.02, 1)
+    m
+}
+
+priv fn build_crate_mesh(hx: f32, hy: f32, hz: f32, bevel: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(vec(-hx, -hy, -hz), vec(hx, hy, hz), bevel, 1)
+    m
+}
+
+priv fn build_barrel_mesh(r: f32, hy: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_tube(vec(0.0, -hy, 0.0), vec(0.0, hy, 0.0), bloodshot.TubeOptions { r0: r, r1: r, segments: 18, cap: true })
+    m
+}
+
+priv fn crate_half_extents(style: CrateStyle) -> bloodshot.V3 {
+    match style {
+        .Alloy => vec(0.52, 0.44, 0.52)
+        .PlasmaBarrel => vec(0.36, 0.52, 0.36)
+        .SmuggleLoot => vec(0.42, 0.30, 0.42)
+        .BallastBlock => vec(0.56, 0.46, 0.56)
+        .TurretPod => vec(0.44, 0.44, 0.44)
+    }
+}
+
+priv fn crate_mass_kg(style: CrateStyle) -> f32 {
+    match style {
+        .Alloy => 22.0
+        .PlasmaBarrel => 16.0
+        .SmuggleLoot => 12.0
+        .BallastBlock => 48.0
+        .TurretPod => 26.0
+    }
+}
+
+/// Pre-bakes a deterministic 3D `RigidTrack` of 12 stacked cargo crates tumbling violently
+/// inside the steel freighter bay during the hard re-entry touchdown!
+priv fn bake_crash_cargo_track() -> (bloodshot.RigidTrack, Vec<CrateStyle>) {
+    let w = bloodshot.RigidWorld.new(bloodshot.RigidConfig {
+        gravity: vec(0.0, -9.81, 0.0)
+        substep_hz: 120u32
+        ..bloodshot.RigidConfig {}
+    })
+    // Enclosed steel freighter bay floor + 4 bulkhead walls
+    w.push_plane(bloodshot.StaticPlane { normal: vec(0.0, 1.0, 0.0), offset: 0.0, surface: .Steel })
+    w.push_plane(bloodshot.StaticPlane { normal: vec(1.0, 0.0, 0.0), offset: -4.45, surface: .Steel })
+    w.push_plane(bloodshot.StaticPlane { normal: vec(-1.0, 0.0, 0.0), offset: -4.45, surface: .Steel })
+    w.push_plane(bloodshot.StaticPlane { normal: vec(0.0, 0.0, 1.0), offset: -3.45, surface: .Steel })
+    w.push_plane(bloodshot.StaticPlane { normal: vec(0.0, 0.0, -1.0), offset: -3.45, surface: .Steel })
+
+    let styles: Vec<CrateStyle> = [
+        .Alloy, .Alloy, .Alloy, .BallastBlock, .BallastBlock,
+        .PlasmaBarrel, .PlasmaBarrel, .SmuggleLoot, .SmuggleLoot,
+        .TurretPod, .Alloy, .Alloy,
+    ]
+    let starts: Vec<bloodshot.V3> = [
+        vec(-1.4, 0.45, -1.2), vec(-1.4, 1.35, -1.2), vec(-1.4, 2.25, -1.2),
+        vec(0.2, 0.48, -1.5),  vec(2.0, 0.48, -0.8),
+        vec(0.1, 0.54, 0.6),   vec(1.5, 0.54, 0.9),
+        vec(2.4, 0.32, -1.8),  vec(2.4, 0.94, -1.8),
+        vec(0.2, 1.40, -1.5),  vec(-2.8, 0.45, 0.5),  vec(-2.8, 1.35, 0.5),
+    ]
+
+    for i in 0u64..styles.len() {
+        let st = styles[i]
+        let half = crate_half_extents(st)
+        let mass = crate_mass_kg(st)
+        let _ = w.push_body(bloodshot.BodySpec {
+            position: starts[i]
+            mass
+            linear_damping: 0.04
+            angular_damping: 0.08
+            colliders: [
+                bloodshot.RigidCollider {
+                    shape: .Obb { half }
+                    surface: .Steel
+                    friction_scale: 0.85
+                    restitution_scale: 1.25
+                }
+            ]
+        })
+    }
+
+    // Settle neatly for 0.12 s, then slam the deck with hard re-entry touchdown G-load!
+    w.step(0.12)
+    for bi in 0u32..CRATE_BODY_COUNT {
+        let st = styles[bi.to_u64()]
+        let m = crate_mass_kg(st)
+        let p = w.pose(bi).position
+        let phase = (bi % 4u32).to_f32()
+        // Strong port-leftward (-X) & upward (+Y) crash jolt so cargo piles heavily port-side (Mission 1!)
+        let imp = vec((-4.8 - 1.4 * phase) * m, (2.6 + 0.9 * (bi % 3u32).to_f32()) * m, (1.8 - 1.1 * phase) * m)
+        let hit_pt = p.add(vec(0.18, -0.22, 0.12))
+        w.apply_impulse(bi, imp, hit_pt)
+    }
+
+    let track = w.bake(3.2, 60u32)
+    (move track, move styles)
+}
+
+priv fn register_sim_assets(mut g: bloodshot.Geometry3D) -> SimAssets {
+    let (cargo_track, crate_styles) = bake_crash_cargo_track()
+    let strut_track = bake_hangar_collapse_track()
+    SimAssets {
+        cryo_pipe_mesh: g.add(build_cryo_pipe_mesh())
+        falling_strut_mesh: g.add(build_falling_strut_mesh())
+        ember_spark_mesh: g.add(build_ember_spark_mesh())
+        cargo_bay_room: g.add(build_cargo_bay_room())
+        cargo_bay_klaxon: g.add(build_cargo_bay_klaxon())
+        alloy_crate_mesh: g.add(build_crate_mesh(0.52, 0.44, 0.52, 0.045))
+        plasma_barrel_mesh: g.add(build_barrel_mesh(0.36, 0.52))
+        loot_case_mesh: g.add(build_crate_mesh(0.42, 0.30, 0.42, 0.035))
+        ballast_block_mesh: g.add(build_crate_mesh(0.56, 0.46, 0.56, 0.055))
+        turret_pod_mesh: g.add(build_crate_mesh(0.44, 0.44, 0.44, 0.05))
+        crate_styles
+        cargo_track
+        strut_track
+    }
+}
+
+/// Emits the physical cryogenic coolant pipes, `PuffJet` ground-hugging cold steam mist,
+/// AND radial thruster-downwash swirl sweeping across the hangar floor during Shot 3!
+priv fn emit_hangar_cryo_steam(
+    mut s: bloodshot.Scene3D,
+    sim: SimAssets,
+    station: StationAssets,
+    ship_pos: bloodshot.V3,
+    burn: f32,
+    t_film: f32,
+    haze_gain: f32,
+) {
+    let pipe_mat = bloodshot.Material3D {
+        albedo: vec(0.58, 0.66, 0.74), metallic: 0.78, roughness: 0.34, specular_aa: 0.80
+        albedo_map: station.hull_albedo, normal_map: station.hull_normal, normal_strength: 0.45
+    }
+    s.instance(sim.cryo_pipe_mesh, bloodshot.Transform3D {}, pipe_mat)
+
+    if haze_gain <= 0.01 { return }
+    let panel = station.light_panel
+    // Downwash strength ramps sharply as Regulus fires main thrusters (`19.8..23.5 s`)
+    let wash = ui.clamp01((t_film - 19.75) / 1.45) * burn
+    let nozzles = [vec(6.15, 2.12, -4.4), vec(-6.15, 1.92, -5.2)]
+    let dirs = [vec(-2.4, -1.65, 0.35), vec(2.4, -1.65, 0.45)]
+
+    for ni in 0u64..2u64 {
+        let origin = nozzles[ni]
+        let vel = dirs[ni]
+        for pi in 0u32..5u32 {
+            let cycle = 4.5f32
+            let offset = pi.to_f32() * 0.88 + ni.to_f32() * 0.42
+            let raw_t = t_film + offset
+            let local_t = raw_t - std.f32.floor(raw_t / cycle) * cycle
+            let jet = bloodshot.PuffJet {
+                origin
+                velocity: vel
+                start_s: 0.0
+                birth_s: 0.40
+                radius: 0.28
+                entrain: 0.26
+                spread: 0.14
+                settle: 0.36
+                wind: vec(0.0, 0.0, 0.35)
+                swirl: 0.18
+                life_s: 4.8
+                density: 0.72 * haze_gain
+                dilute: 1.05
+                floor_y: .Some(0.0)
+                floor_squash: 0.72
+                seed: 3100u32 + ni.to_u32() * 37u32 + pi * 11u32
+            }
+            let .Some(puff) = jet.at(local_t) else { continue }
+
+            // Radial thruster downwash pushes ground-hugging cold mist outward from under Regulus!
+            let dx = puff.center.x - ship_pos.x
+            let dz = puff.center.z - ship_pos.z
+            let horiz = std.f32.sqrt(dx * dx + dz * dz) + 0.35
+            let push = wash * (4.6 / (0.65 + 0.28 * horiz))
+            let blown_pos = vec(
+                puff.center.x + (dx / horiz) * push,
+                std.num.max<f32>(0.22, puff.center.y * (1.0 - 0.32 * puff.squash) + 0.28 * wash),
+                puff.center.z + (dz / horiz) * push,
+            )
+            let r_xz = puff.radius * (1.25 + 0.55 * wash + 0.45 * puff.squash)
+            let r_y = puff.radius * (0.62 - 0.24 * puff.squash + 0.18 * wash)
+            let xf = bloodshot.Transform3D {
+                origin: blown_pos
+                x: vec(r_xz, 0.0, 0.0)
+                y: vec(0.0, r_y, 0.0)
+                z: vec(0.0, 0.0, r_xz)
+            }
+            let d = puff.density * 0.42
+            s.mist(panel, xf, bloodshot.Mist3D {
+                extinction: vec(d * 0.90, d * 0.96, d * 1.06)
+                source: vec(d * (0.28 + 0.38 * wash), d * (0.44 + 0.46 * wash), d * (0.58 + 0.52 * wash))
+                travel: vec((dx / horiz) * push * 0.12, 0.04 * wash, (dz / horiz) * push * 0.12)
+                roll: puff.roll.length() + wash * 2.4
+                folds: 0.78
+                seed: puff.seed.to_u64()
+            })
+        }
+    }
+}
+
+/// Emits collapsing, burning & smoking overhead hangar steel girders + fiery sparks during Shot 3
+/// (`20.0..24.0 s`) as CPC bombardment rocks Kestrel Station while FV Regulus-1 blasts out!
+priv fn emit_hangar_collapse_action(
+    mut s: bloodshot.Scene3D,
+    sim: SimAssets,
+    station: StationAssets,
+    t_film: f32,
+    shutter_s: f32,
+    haze_gain: f32,
+) {
+    let release_times = [20.25f32, 20.85f32, 21.55f32, 22.05f32]
+    let ceiling_pts = [
+        vec(5.8, 10.6, 3.2),
+        vec(-6.0, 10.6, 7.6),
+        vec(5.4, 10.6, 11.8),
+        vec(-5.2, 10.6, 14.8),
+    ]
+    let beam_mat = bloodshot.Material3D {
+        albedo: vec(0.16, 0.14, 0.14), metallic: 0.78, roughness: 0.48, specular_aa: 0.80
+        albedo_map: station.hull_albedo, normal_map: station.hull_normal, normal_strength: 0.60
+    }
+    let spark_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(26.0, 12.5, 2.2)
+    }
+    let panel = station.light_panel
+
+    for bi in 0u32..STRUT_BODY_COUNT {
+        let idx = bi.to_u64()
+        let rel_t = t_film - release_times[idx]
+        if rel_t < 0.0 { continue }
+
+        let sh = sim.strut_track.sample_shutter(bi, rel_t, rel_t + shutter_s)
+        let xf0 = sh.open.rotation.to_transform(sh.open.position)
+        let xf1 = sh.close.rotation.to_transform(sh.close.position)
+        emit_ship_part(mut s, sim.falling_strut_mesh, xf0, xf1, beam_mat.clone(), "Hangar_CollapseBeam_${bi}")
+
+        // Fiery flickering point light riding the burning steel girder & ceiling breach!
+        let flicker = 0.68 + 0.32 * std.f32.sin(t_film * 28.0 + bi.to_f32() * 2.1)
+        let fire_pos = sh.open.position.add(vec(0.0, 0.45, 0.0))
+        s.point_light(panel, bloodshot.PointLight3D {
+            position: fire_pos
+            intensity: vec(95.0 * flicker, 32.0 * flicker, 5.5 * flicker)
+            softening2: 0.40, radius: 0.45, scatter: 0.25
+        })
+
+        // Scattering white-hot burning sparks bursting from the ceiling fracture & deck slam!
+        let c_pt = ceiling_pts[idx]
+        for si in 0u32..4u32 {
+            let age = rel_t - si.to_f32() * 0.09
+            if age <= 0.0 || age > 1.35 { continue }
+            let ang = bi.to_f32() * 1.7 + si.to_f32() * 1.45
+            let vx = std.f32.cos(ang) * (2.2 + si.to_f32() * 0.7)
+            let vz = std.f32.sin(ang) * (2.0 + si.to_f32() * 0.6)
+            let sp0 = vec(
+                c_pt.x + vx * age,
+                std.num.max<f32>(0.12, c_pt.y - 4.8 * age * age),
+                c_pt.z + vz * age,
+            )
+            let age1 = age + shutter_s
+            let sp1 = vec(
+                c_pt.x + vx * age1,
+                std.num.max<f32>(0.12, c_pt.y - 4.8 * age1 * age1),
+                c_pt.z + vz * age1,
+            )
+            emit_ship_part(
+                mut s, sim.ember_spark_mesh,
+                bloodshot.Transform3D.at(sp0).yaw(ang),
+                bloodshot.Transform3D.at(sp1).yaw(ang),
+                spark_mat.clone(),
+                "Hangar_FireSpark_${bi}_${si}",
+            )
+        }
+
+        // Burning orange flame core + rising dark oily smoke column billowing off the wreckage!
+        if haze_gain > 0.01 {
+            let flame_xf = bloodshot.Transform3D {
+                origin: fire_pos
+                x: vec(1.25, 0.0, 0.0), y: vec(0.0, 1.05, 0.0), z: vec(0.0, 0.0, 1.25)
+            }
+            s.mist(panel, flame_xf, bloodshot.Mist3D {
+                extinction: vec(0.45 * haze_gain, 0.36 * haze_gain, 0.30 * haze_gain)
+                source: vec(8.2 * flicker, 2.8 * flicker, 0.35 * flicker)
+                travel: vec(0.0, 0.14, 0.0)
+                roll: t_film * 5.2 + bi.to_f32()
+                folds: 0.88
+                seed: 5100u64 + idx * 19u64
+            })
+
+            for pi in 0u32..3u32 {
+                let s_age = rel_t - pi.to_f32() * 0.35
+                if s_age <= 0.0 { continue }
+                let smoke_jet = bloodshot.PuffJet {
+                    origin: fire_pos.add(vec(0.0, 0.35, 0.0))
+                    velocity: vec(0.25 * (if (bi % 2u32) == 0u32 { -1.0 } else { 1.0 }), 2.8, 0.45)
+                    start_s: 0.0, birth_s: 0.25
+                    radius: 0.55, entrain: 0.34, spread: 0.18
+                    settle: -0.45, swirl: 0.28, life_s: 4.0
+                    density: 0.82 * haze_gain, dilute: 0.95
+                    seed: 5300u32 + bi * 23u32 + pi * 7u32
+                }
+                let .Some(sp) = smoke_jet.at(s_age) else { continue }
+                let r = sp.radius * 1.15
+                let s_xf = bloodshot.Transform3D {
+                    origin: sp.center
+                    x: vec(r, 0.0, 0.0), y: vec(0.0, r * 1.15, 0.0), z: vec(0.0, 0.0, r)
+                }
+                let sd = sp.density * 0.65
+                let glow = std.num.max<f32>(0.0, 1.0 - s_age * 0.85) * flicker
+                s.mist(panel, s_xf, bloodshot.Mist3D {
+                    extinction: vec(sd * 1.18, sd * 1.14, sd * 1.10)
+                    source: vec(sd * (0.20 + 2.6 * glow), sd * (0.12 + 0.85 * glow), sd * (0.08 + 0.12 * glow))
+                    travel: vec(0.0, 0.16, 0.03)
+                    roll: sp.roll.length() + t_film * 1.8
+                    folds: 0.85
+                    seed: sp.seed.to_u64()
+                })
+            }
+        }
+    }
+}
+
+/// Camera for Shot 7 (`43.40..46.40 s`): low dramatic cargo-bay witness cam rattling during touchdown!
+priv fn crash_cargo_camera(t_film: f32) -> bloodshot.Camera3D {
+    let dt = ui.clamp01((t_film - 43.40) / 3.00)
+    let hit = bloodshot.CameraImpulse {
+        at_s: 43.45
+        peak: bloodshot.CameraOffset { lift: -0.22, truck: -0.18, roll_deg: -6.5, tilt_deg: 2.8 }
+        hz: 5.5
+        half_life_s: 0.42
+    }.at(t_film.to_f64())
+    let eye = CARGO_BAY_ORIGIN.add(vec(3.45 - 0.65 * dt, 2.35 - 0.35 * dt, 3.15))
+    let aim = CARGO_BAY_ORIGIN.add(vec(-0.85, 0.95, -0.45))
+    let dist = eye.distance(aim)
+    bloodshot.Camera3D.photograph(eye, aim, dist, 0.024, 0.026, 5.6).moved(hit)
+}
+
+/// Emits the enclosed cargo bay + all 12 rigid-body crates sampled with exact shutter motion blur!
+priv fn emit_crash_cargo_bay(
+    mut s: bloodshot.Scene3D,
+    sim: SimAssets,
+    station: StationAssets,
+    t_film: f32,
+    shutter_s: f32,
+) {
+    let base_xf = bloodshot.Transform3D.at(CARGO_BAY_ORIGIN)
+    let room_mat = bloodshot.Material3D {
+        albedo: vec(0.24, 0.27, 0.32), metallic: 0.56, roughness: 0.78, specular_aa: 0.85
+        albedo_map: station.hull_albedo, roughness_map: station.hull_rough
+        normal_map: station.hull_normal, normal_strength: 0.55, ao_map: station.hull_ao, uv_scale: 0.65
+    }
+    let pulse = 0.35 + 0.65 * (0.5 + 0.5 * std.f32.sin(t_film * 12.0))
+    let klaxon_mat = bloodshot.Material3D {
+        albedo: vec(0.0, 0.0, 0.0), base_ior: 1.0
+        emission: vec(11.5 * pulse, 1.4 * pulse, 0.65 * pulse)
+    }
+    s.instance(sim.cargo_bay_room, base_xf, room_mat)
+    s.instance(sim.cargo_bay_klaxon, base_xf, klaxon_mat)
+
+    // Emergency crimson strobe + cool cyan overhead work light so every flying crate reads cleanly!
+    let panel = station.light_panel
+    s.point_light(panel, bloodshot.PointLight3D {
+        position: CARGO_BAY_ORIGIN.add(vec(-2.6, 3.3, -1.8))
+        intensity: vec(58.0 * pulse, 7.5 * pulse, 4.0 * pulse)
+        softening2: 0.35, radius: 0.25, scatter: 0.0
+    })
+    s.point_light(panel, bloodshot.PointLight3D {
+        position: CARGO_BAY_ORIGIN.add(vec(2.4, 3.4, 1.4))
+        intensity: vec(14.0, 26.0, 38.0)
+        softening2: 0.45, radius: 0.35, scatter: 0.0
+    })
+
+    let sim_t0 = std.num.max<f32>(0.0, t_film - 43.40) + sim.cargo_track.start_t
+    let sim_t1 = sim_t0 + shutter_s
+    for bi in 0u32..CRATE_BODY_COUNT {
+        let sh = sim.cargo_track.sample_shutter(bi, sim_t0, sim_t1)
+        let xf0 = sh.open.rotation.to_transform(CARGO_BAY_ORIGIN.add(sh.open.position))
+        let xf1 = sh.close.rotation.to_transform(CARGO_BAY_ORIGIN.add(sh.close.position))
+        let st = sim.crate_styles[bi.to_u64()]
+        let (mesh, mat) = match st {
+            .Alloy => (
+                sim.alloy_crate_mesh,
+                bloodshot.Material3D {
+                    albedo: vec(0.56, 0.64, 0.74), metallic: 0.68, roughness: 0.44, specular_aa: 0.80
+                    albedo_map: station.hull_albedo, normal_map: station.hull_normal, normal_strength: 0.55
+                }
+            )
+            .PlasmaBarrel => (
+                sim.plasma_barrel_mesh,
+                bloodshot.Material3D {
+                    albedo: vec(0.92, 0.42, 0.08), metallic: 0.46, roughness: 0.34, specular_aa: 0.75
+                    albedo_map: station.hull_albedo, normal_map: station.hull_normal, normal_strength: 0.40
+                }
+            )
+            .SmuggleLoot => (
+                sim.loot_case_mesh,
+                bloodshot.Material3D {
+                    albedo: vec(0.54, 0.26, 0.84), metallic: 0.60, roughness: 0.32, specular_aa: 0.75
+                }
+            )
+            .BallastBlock => (
+                sim.ballast_block_mesh,
+                bloodshot.Material3D {
+                    albedo: vec(0.18, 0.28, 0.44), metallic: 0.82, roughness: 0.46, specular_aa: 0.80
+                    albedo_map: station.hull_albedo, normal_map: station.hull_normal, normal_strength: 0.50
+                }
+            )
+            .TurretPod => (
+                sim.turret_pod_mesh,
+                bloodshot.Material3D {
+                    albedo: vec(0.12, 0.62, 0.78), metallic: 0.72, roughness: 0.34, specular_aa: 0.75
+                    albedo_map: station.hull_albedo, normal_map: station.hull_normal, normal_strength: 0.45
+                }
+            )
+        }
+        emit_ship_part(mut s, mesh, xf0, xf1, mat, "CrashCargo_Body_${bi}")
+    }
+}

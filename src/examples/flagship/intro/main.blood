@@ -24,6 +24,7 @@ priv struct IntroParams {
     priv exposure: f32
     priv haze: f32
     priv thruster: f32
+    priv crash_cargo: bool
 }
 
 priv struct IntroRig {
@@ -32,15 +33,23 @@ priv struct IntroRig {
     priv cockpit: CockpitMeshes
     priv fleet: FleetMeshes
     priv station: StationAssets
+    priv sim: SimAssets
 }
 
 priv fn bind_controls(mut params: bloodshot.FilmParams) -> IntroParams fails { bloodshot.Error } {
     let quality_name = params.choice(bloodshot.ChoiceParam {
         name: "quality"
         initial: "lookdev"
-        choices: ["previz", "retro90s", "lookdev", "hero"]
+        choices: ["previz", "ova480", "retro90s", "lookdev", "hero"]
         domain: .Look
-        help: "Studio render quality tier: previz (fast 8 spp), retro90s (crisp 1-bounce specular 24 spp), lookdev (24 spp), hero (48+ spp anti-boiling)"
+        help: "Studio render quality tier: previz (fast 8 spp), ova480 (stylized 90s anime OVA 480p 16 spp + rich halation/grain), retro90s (crisp 2-bounce 24 spp), lookdev (24 spp), hero (48+ spp)"
+    })?
+    let crash_cargo_name = params.choice(bloodshot.ChoiceParam {
+        name: "crash_cargo"
+        initial: "on"
+        choices: ["on", "off"]
+        domain: .Look
+        help: "Cut to deterministic 3D RigidWorld crash-landing cargo bay chaos during 43.4..46.4 s (Mission 1 bridge)"
     })?
     let spp_raw = params.float(bloodshot.FloatParam {
         name: "spp", domain: .Look, initial: 0.0, min: 0.0, max: 128.0
@@ -64,17 +73,20 @@ priv fn bind_controls(mut params: bloodshot.FilmParams) -> IntroParams fails { b
         exposure: exposure.to_f32()
         haze: haze.to_f32()
         thruster: thruster.to_f32()
+        crash_cargo: crash_cargo_name == "on"
     }
 }
 
 /// Active 3D shot index from film time `t_ns`:
-///   1 = CPC Attack Fleet Flyby & Rapid Station Zoom (`4.200..6.900 s`)
-///   2 = Cut Inside Station: HD-2D Nova Cockpit & Canopy Close (`6.900..9.200 s`)
-///   3 = Hangar Blast Doors Grinding Open & Emergency Launch (`9.200..12.800 s`, sub-cut at `11.100 s`)
-///   4 = Running the CPC Blockade Gauntlet (`12.800..15.700 s`)
-///   5 = Cockpit Intercut: FTL Jump Initiation (`15.700..17.400 s`)
-///   6 = Arrival in Kestrel Rim New Sector + Wren Undock + Side-Profile Re-Entry (`17.400..22.500 s`)
-priv fn active_3d_shot(t_ns: u64) -> u8 {
+///   1 = CPC Attack Fleet Flyby & Rapid Station Zoom (`6.000..16.000 s`)
+///   2 = Cut Inside Station: HD-2D Nova Cockpit & Canopy Close (`16.000..20.000 s`)
+///   3 = Hangar Blast Doors Grinding Open, Cryo-Steam Downwash & Emergency Launch (`20.000..24.000 s`)
+///   4 = Running the CPC Blockade Gauntlet (`24.000..30.400 s`)
+///   5 = Cockpit Intercut: FTL Jump Initiation (`30.400..33.900 s`)
+///   6 = Arrival in Kestrel Rim New Sector + Wren Undock + Side-Profile Re-Entry (`33.900..43.400 s`)
+///   7 = Crash-Landing Cargo Bay Rigid-Body Chaos (`43.400..46.400 s`, when `crash_cargo=on`)
+priv fn active_3d_shot(t_ns: u64, crash_cargo: bool) -> u8 {
+    if crash_cargo && t_ns >= bloodshot.ms(END_CARD_MS) { return 7u8 }
     if t_ns >= bloodshot.ms(CUT_NEW_SECTOR_MS) { return 6u8 }
     if t_ns >= bloodshot.ms(CUT_JUMP_COCKPIT_MS) { return 5u8 }
     if t_ns >= bloodshot.ms(CUT_FLEET_MS) { return 4u8 }
@@ -84,6 +96,9 @@ priv fn active_3d_shot(t_ns: u64) -> u8 {
 }
 
 priv fn shot_camera(t_film: f32, shot: u8) -> bloodshot.Camera3D {
+    if shot == 7u8 {
+        return crash_cargo_camera(t_film)
+    }
     let pose = evaluate_ship_pose(t_film)
     let ship_pos = pose.hull.origin
     let phys = evaluate_physics_camera_motion(t_film, shot)
@@ -563,11 +578,22 @@ priv fn expose_frame(
 
     s.begin_shutter(open_cam, close_cam, build_trace_spec(tc, rig.cfg.exposure, move hangar_air, hangar_fog, move hdri))
     s.sampling_frame(frame)
+    if shot == 7u8 {
+        if tc.allow_contact_shadows {
+            s.contact_shadows(rig.station.light_panel, 0.35, 0.25)
+        }
+        emit_crash_cargo_bay(mut s, rig.sim, rig.station, t_film, shutter_s)
+        return
+    }
     if (shot == 2u8 || shot == 3u8) && tc.allow_contact_shadows {
         s.contact_shadows(rig.station.light_panel, 0.50, 0.28)
     }
 
     emit_environment(mut s, rig.station, t_film, shutter_s, shot)
+    if shot == 3u8 {
+        emit_hangar_cryo_steam(mut s, rig.sim, rig.station, open_pose.hull.origin, open_pose.burn, t_film, haze_gain)
+        emit_hangar_collapse_action(mut s, rig.sim, rig.station, t_film, shutter_s, haze_gain)
+    }
     if shot >= 2u8 {
         emit_ship_and_wren(
             mut s, rig.ship, rig.cockpit, rig.station,
@@ -605,7 +631,7 @@ priv fn draw_3d_section(
     mut v: ui.View<bloodshot.PreviewMsg>,
 ) {
     let t_film = bloodshot.secs(sample.t_ns)
-    let shot = active_3d_shot(sample.t_ns)
+    let shot = active_3d_shot(sample.t_ns, r.cfg.crash_cargo)
     let open_cam = shot_camera(t_film, shot)
     let close_cam = shot_camera(t_film + stage.shutter_s, shot)
     expose_frame(r, mut stage.scene3d, open_cam, close_cam, t_film, stage.shutter_s, sample.frame, shot)
@@ -649,6 +675,9 @@ priv fn draw_3d_section(
 
     draw_location_chyron(sample.t_ns, mut stage, mut v)
     draw_end_card(sample.t_ns, mut stage, mut v)
+    if r.cfg.tier.tier is .Ova480 {
+        draw_ova_scanline_sheen(mut stage)
+    }
 }
 
 impl bloodshot.Painter for IntroRig {
@@ -676,7 +705,10 @@ priv fn build_scene(move cfg: IntroParams, wav_path: Option<str>) -> bloodshot.S
     let ship = register_ship_meshes(mut g)
     let cockpit = register_cockpit_meshes(mut g)?
     let fleet = register_fleet_meshes(mut g)
-    let rig = IntroRig { cfg: move cfg, ship, cockpit, fleet, station }
+    let sim = register_sim_assets(mut g)
+    let has_crash_cut = cfg.crash_cargo
+    let is_ova480 = cfg.tier.tier is .Ova480
+    let rig = IntroRig { cfg: move cfg, ship, cockpit, fleet, station, sim }
 
     let seq = bloodshot.Seq.new()
     seq.seek(bloodshot.ms(BEAT_PRESENTS_MS))
@@ -716,29 +748,46 @@ priv fn build_scene(move cfg: IntroParams, wav_path: Option<str>) -> bloodshot.S
         .None => [theme_clip(THEME_WAV)]
     }
 
+    let cut_list: Vec<u64> = [
+        bloodshot.ms(CUT_APPROACH_MS)
+        bloodshot.ms(CUT_COCKPIT_MS)
+        bloodshot.ms(CUT_HANGAR_MS)
+        bloodshot.ms(CUT_BAY_MS)
+        bloodshot.ms(CUT_FLEET_MS)
+        bloodshot.ms(CUT_JUMP_COCKPIT_MS)
+        bloodshot.ms(CUT_NEW_SECTOR_MS)
+        bloodshot.ms(CUT_WREN_WAVE_MS)
+        bloodshot.ms(CUT_REENTRY_MS)
+    ]
+    if has_crash_cut {
+        cut_list.push(bloodshot.ms(END_CARD_MS))
+    }
+
+    let canvas_spec = if is_ova480 {
+        bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(856u32)
+            height_px: bloodshot.EvenPx(480u32)
+            scale: bloodshot.BackingScale.OneX
+            deep: true
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+    } else {
+        bloodshot.CanvasSpec { deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+    }
+
     bloodshot.Scene<IntroRig> {
         title: "FREEPORT VECTOR"
         duration_ns: bloodshot.ms(FILM_DURATION_MS)
         rig: move rig
         geometry: move g
-        spec: bloodshot.CanvasSpec { deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+        spec: canvas_spec
         tl: seq.compile_timeline()?
         audio: clips
         fonts: [
             bloodshot.FontSpec { slot: FACE_SCIFI_BOLD, spec: CHAKRA_BOLD_TTF }
             bloodshot.FontSpec { slot: FACE_SCIFI_MONO, spec: SHARETECH_MONO_TTF }
         ]
-        cuts: [
-            bloodshot.ms(CUT_APPROACH_MS)
-            bloodshot.ms(CUT_COCKPIT_MS)
-            bloodshot.ms(CUT_HANGAR_MS)
-            bloodshot.ms(CUT_BAY_MS)
-            bloodshot.ms(CUT_FLEET_MS)
-            bloodshot.ms(CUT_JUMP_COCKPIT_MS)
-            bloodshot.ms(CUT_NEW_SECTOR_MS)
-            bloodshot.ms(CUT_WREN_WAVE_MS)
-            bloodshot.ms(CUT_REENTRY_MS)
-        ]
+        cuts: move cut_list
     }
 }
 

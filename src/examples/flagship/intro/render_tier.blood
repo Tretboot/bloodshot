@@ -4,15 +4,18 @@
 /// hero renders eliminate dark-shadow denoiser boiling on Windows/Linux wgpu.
 namespace bloodshot.intro
 
-/// Production render pass tier selected via `--set quality=previz|retro90s|lookdev|hero`.
+/// Production render pass tier selected via `--set quality=previz|ova480|retro90s|lookdev|hero`.
 @derive(Copy, Eq)
 priv enum RenderTier {
     /// Fast playblast/blocking pass: 8 spp, 2 bounces, no Air3D shafts, no spatial
     /// denoiser (honest raw preview grain instead of swimming watercolor blotches).
     Previz
-    /// Crisp 90s/16-bit CGI direct-lighting pass: 1 bounce only (zero multi-bounce
-    /// indirect noise!), sharp specular highlights on hull greebles, 24 spp + 1-pass
-    /// GPU denoiser, ~2-3x faster than full path tracing with ultra-clean edges!
+    /// Stylized 90s Anime OVA / LaserDisc 480p pass: fast 16 spp / 2 bounces + rich
+    /// celluloid halation, anamorphic bloom, tactile 35 mm grain & warm/cool split optics
+    /// so mid-poly models look intentionally iconic at 854x480 (~5x fewer pixels than 1080p!).
+    Ova480
+    /// Crisp 90s/16-bit CGI direct-lighting pass: 2 bounces, sharp specular highlights
+    /// on hull greebles, 24 spp + 1-pass GPU denoiser, ~2-3x faster than full path tracing.
     Retro90s
     /// Material & lighting lookdev pass: 24 spp, 16 min_spp, 1-pass denoiser,
     /// moderate GPU Air3D shafts and glossy regularization.
@@ -46,6 +49,7 @@ priv struct TierConfig {
 
 priv fn parse_render_tier(name: str) -> RenderTier {
     if name == "previz" { return .Previz }
+    if name == "ova480" { return .Ova480 }
     if name == "retro90s" { return .Retro90s }
     if name == "hero" { return .Hero }
     .Lookdev
@@ -74,6 +78,27 @@ priv fn resolve_tier_config(tier: RenderTier, spp_override: u32) -> TierConfig {
                 anamorphic_stretch: 0.0
                 halation: 0.0
                 ca_px: 0.0
+            }
+        }
+        .Ova480 => {
+            let spp = if spp_override > 0u32 { spp_override } else { 16u32 }
+            TierConfig {
+                tier
+                spp
+                min_spp: spp
+                adaptive_error: 0.0
+                bounces: 2u32
+                denoise_passes: 1u32
+                coverage_filter: 0.45
+                firefly_limit: 12.0
+                filter_glossy: 1.25
+                air_steps: 0u32
+                allow_air: false
+                allow_contact_shadows: true
+                grain: 0.024
+                anamorphic_stretch: 2.55
+                halation: 0.072
+                ca_px: 0.56
             }
         }
         .Retro90s => {
@@ -193,6 +218,28 @@ priv fn build_cinema_grade(tc: TierConfig, frame: u64, is_3d: bool, reentry_heat
         }
     }
     let heat = ui.clamp01(reentry_heat)
+    if tc.tier is .Ova480 {
+        return bloodshot.gpu.CinemaGrade {
+            agx_ocio: true
+            log_contrast: 1.12
+            bloom_threshold: 0.84 - 0.10 * heat
+            bloom_intensity: 0.195 + 0.065 * heat
+            bloom_radius_px: 28.0
+            pyramid_bloom: true
+            anamorphic_stretch: tc.anamorphic_stretch + 0.65 + 0.85 * heat
+            halation_intensity: tc.halation + 0.045 + 0.045 * heat
+            halation_threshold: 0.94
+            star_intensity: 0.0
+            ca_px: tc.ca_px + 0.24 * heat
+            vignette: 0.22 + 0.05 * heat
+            grain: tc.grain
+            grain_seed: (frame % 4096u64).to_u32() + 1u32
+            grain_size_px: 1.35
+            toe_lift: 0.015
+            toe_warmth: -0.28 + 0.36 * heat
+            print_warmth: 0.15 + 0.18 * heat
+        }
+    }
     bloodshot.gpu.CinemaGrade {
         agx_ocio: true
         log_contrast: 1.06

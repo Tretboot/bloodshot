@@ -201,12 +201,17 @@ priv fn render_foley(wav_path: str) -> bloodshot.AudioClip needs { std.sys.Fs } 
     tr.friction(bloodshot.ms(19120), 4450.0, 105.0, 190.0, -0.60, 0.60, 0.32)
     tr.strike(bloodshot.ms(23580), audio.sfx.ModalMaterial.Metal, 78.0, 480.0, 0.74, 0.0, 0.54)
 
-    // ── Act IIIB (20.000..24.000 s): Emergency Liftoff & Afterburner Bay Launch Sprint! ───
+    // ── Act IIIB (20.000..24.000 s): Emergency Liftoff, Collapsing Burning Girders & Bay Sprint! ─
     add_cinema_boom(mut tr, CUT_HANGAR_MS, 44.0, 1250.0, 0.88, 0.56, 0.74, 47u64)
     add_reese_drone(mut tr, 20080, 44.0, 92.0, 3850, 240.0, 520.0, 580.0, 0.62, 0.52)
     tr.whoosh(bloodshot.ms(20850), 2100.0, 130.0, 740.0, -0.64, 0.68, audio.sfx.FoleyLevel.Hero)
+    // Heavy metallic crashes as burning ceiling girders shear off & slam onto the hangar deck!
+    tr.strike(bloodshot.ms(21480), audio.sfx.ModalMaterial.Metal, 94.0, 420.0, 0.95, 0.55, 0.56)
+    add_cinema_boom(mut tr, 21500, 42.0, 680.0, 0.82, 0.64, 0.52, 49u64)
     add_cinema_boom(mut tr, CUT_BAY_MS, 48.0, 880.0, 0.80, 0.48, 0.58, 53u64)
     tr.whoosh(bloodshot.ms(22150), 1750.0, 190.0, 1080.0, -0.78, 0.78, audio.sfx.FoleyLevel.Hero)
+    tr.strike(bloodshot.ms(22760), audio.sfx.ModalMaterial.Metal, 82.0, 460.0, 1.05, -0.52, 0.58)
+    add_cinema_boom(mut tr, 22780, 38.0, 740.0, 0.86, 0.68, 0.54, 55u64)
 
     // ── Act IV (24.000..30.400 s @ 150 BPM): CPC Blockade Gauntlet CLIMAX! ─────────────────
     add_cinema_boom(mut tr, CUT_FLEET_MS, 36.0, 1650.0, 0.92, 0.66, 0.82, 59u64)
