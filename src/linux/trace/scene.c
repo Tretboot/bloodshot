@@ -24,8 +24,10 @@ static bool paint_valid(const float *paint,uint32_t n) {
   }
   return true;
 }
-static _Thread_local uint64_t bvh_built, bvh_reused;
+// The counters only feed bloodshot_trace_bvh_stats, which is POSIX-only; guard
+// the variables too so clang's -Wunused-but-set-global stays quiet on Windows.
 #ifndef _WIN32
+static _Thread_local uint64_t bvh_built, bvh_reused;
 uint64_t bloodshot_trace_bvh_stats(uint64_t *out, uint64_t len) {
   if (!out || len < 2) return 0;
   out[0] = bvh_built;
@@ -210,7 +212,9 @@ static const char *geometry(Bank *b,Input in,const Patch *pose) {
       b->meshes[last]=m;
       memcpy(b->vertices+cut,tail,4*(nv-cut));
       b->version++;
+#ifndef _WIN32
       bvh_built++;
+#endif
       return NULL;
     }
   }
@@ -255,11 +259,17 @@ static const char *geometry(Bank *b,Input in,const Patch *pose) {
     donor=malloc((size_t)new_n*sizeof(uint32_t));
     if (!donor || !match_reusable_meshes(b,&next,donor)) { free(donor); goto oom; }
   }
+#ifndef _WIN32
   uint64_t built_now=0,reused_now=0;
+#endif
   for (uint32_t m=0;m<new_n;m++) {
     const uint32_t *ms=s+4ull*m;
     if (ms[1]&GroomBit) continue;
+#ifndef _WIN32
     if (donor && donor[m]!=UINT32_MAX) { reused_now++; continue; }
+#else
+    if (donor && donor[m]!=UINT32_MAX) continue;
+#endif
     uint32_t n=ms[1]&CountMask;
     for (size_t j=ms[2];j<ms[2]+(size_t)ms[3];j++) if (in.i[j]>=n) {
       free(donor); clear(&next); return "Scene3D index outside mesh";
@@ -270,7 +280,9 @@ static const char *geometry(Bank *b,Input in,const Patch *pose) {
     if (!pt_mesh(next.meshes+m,next.vertices+8ull*ms[0],in.i)) {
       free(donor); goto oom;
     }
+#ifndef _WIN32
     built_now++;
+#endif
   }
   if (donor) {
     for (uint32_t m=0;m<new_n;m++) {
@@ -282,8 +294,10 @@ static const char *geometry(Bank *b,Input in,const Patch *pose) {
     }
     free(donor);
   }
+#ifndef _WIN32
   bvh_built+=built_now;
   bvh_reused+=reused_now;
+#endif
   clear(b);
   *b=next;
   return NULL;
