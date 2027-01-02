@@ -1,0 +1,81 @@
+/// Local studio for the Freeport Vector Wren. Stage the external game GLB under target.
+namespace bloodshot.wren_studio
+
+priv fn point(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+
+priv struct Model {
+    fast: bool
+    parts: Vec<bloodshot.GlbInstance3D>
+    card: bloodshot.MeshId
+}
+
+impl bloodshot.Painter for Model {
+    fn draw(r: Model, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("studio",ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v => () }
+        let center = point(0.0,0.6,-0.8)
+        let t = bloodshot.secs(sample.t_ns)
+        let eye = point(12.0-6.0*t,24.0+2.0*t,18.5-3.0*t)
+        let cam = bloodshot.Camera3D { eye, target: center, fov_y_deg: 30.0, focus_distance: eye.distance(center) }
+        stage.scene3d.begin(cam,bloodshot.Trace3D {
+            spp: if r.fast { 4u32 } else { 12u32 }
+            bounces: if r.fast { 1u32 } else { 3u32 }
+            denoise_passes: if r.fast { 1u32 } else { 2u32 }
+            exposure: 1.04
+            environment: point(0.018,0.032,0.068), sample_key: .Some(34u64)
+        })
+        let up = point(0.0,1.0,0.0)
+        stage.scene3d.area_light(r.card,point(16.0,23.0,11.0),center,up,17.0,10.0,point(6500.0,5730.0,4810.0))
+        stage.scene3d.area_light(r.card,point(-15.0,9.0,-12.0),center,up,18.0,3.0,point(1410.0,4220.0,6740.0))
+        stage.scene3d.area_light(r.card,point(-7.0,6.0,16.0),center,up,14.0,4.0,point(1110.0,1500.0,2860.0))
+        // Two moving amber slits echo the lock in Discovering the Gate.
+        for n in 0..2 {
+            let x = -24.0+16.0*t-4.0*n.to_f32()
+            stage.scene3d.area_light(r.card,point(x,11.0,-5.0),point(x,0.0,0.0),up,0.75,8.0,point(14200.0,4200.0,760.0))
+        }
+        for i in 0..r.parts.len() {
+            let item = r.parts[i]
+            stage.scene3d.instance(item.part.mesh,item.world,item.part.material)
+            stage.scene3d.set_instance_name(item.name)
+        }
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.studio_neutral().with_grain_frame(sample.frame,0))
+    }
+}
+
+priv fn scene(fast: bool) -> bloodshot.Scene<Model> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let parts = bloodshot.load_gltf_file(mut g,"target/wren_pbr.glb")?
+    let rig = Model {
+        fast
+        parts: move parts, card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Overflight")
+    seq.seek(bloodshot.ms(3000))
+    bloodshot.Scene<Model> {
+        title: "Wren", duration_ns: bloodshot.ms(3000), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec { deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let preview = params.float(bloodshot.FloatParam {
+            name: "preview", domain: .Look, initial: 0.0, min: 0.0, max: 1.0
+            help: "1 for 4 spp and one bounce, 0 for the full lighting pass"
+        })?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        bloodshot.run_scene_cli(scene(preview >= 0.5)?,opts)
+    } catch {
+        e => { std.sys.Stdio.eprintln(e.detail); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { run(std.os.args()) }
+}

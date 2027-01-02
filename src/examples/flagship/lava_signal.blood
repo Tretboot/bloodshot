@@ -1,0 +1,188 @@
+/// Freeport Vector / Discovering the Gate. Silent lighting study, 6 s.
+/// A grazing searchlight finds the tracks. The buried lock replies in pairs.
+namespace bloodshot.lava_signal
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+
+@derive(Copy)
+priv struct Survey {
+    fast: bool
+    rim: bloodshot.MeshId
+    iris: bloodshot.MeshId
+    bars: bloodshot.MeshId
+    lamp: bloodshot.MeshId
+    rock: bloodshot.MeshId
+    card: bloodshot.MeshId
+}
+
+priv fn eye(t: f32) -> bloodshot.Camera3D {
+    let a = bloodshot.smoother(ui.clamp01(t / 6.0))
+    let point = v(1.7 - 1.9*a, 0.8 + 1.63*a, 12.1 - 4.25*a)
+    let aim = v(0.0, 0.16 + 2.45*a, 4.7 - 4.7*a)
+    bloodshot.Camera3D.photograph(point, aim, point.distance(aim), 0.028, 0.036, 8.0)
+}
+
+priv fn paint(r: Survey, mut s: bloodshot.Scene3D, t: f32, step: f32) {
+    s.begin_shutter(eye(t), eye(t+step), bloodshot.Trace3D {
+        spp: if r.fast { 4u32 } else { 8u32 }
+        bounces: if r.fast { 1u32 } else { 2u32 }
+        denoise_passes: if r.fast { 1u32 } else { 2u32 }
+        sample_key: .Some(103u64)
+        environment: v(0.018,0.024,0.057), exposure: 1.08
+    })
+    let basalt = bloodshot.Material3D { albedo: v(0.108,0.115,0.16), roughness: 0.88 }
+    let copper = bloodshot.Material3D { albedo: v(0.63,0.26,0.09), metallic: 0.71, roughness: 0.34 }
+    let shale = bloodshot.Material3D { albedo: v(0.036,0.044,0.068), roughness: 0.56, metallic: 0.41 }
+    let wake = bloodshot.smoother(ui.clamp01((t-3.1)*0.82))
+    let light = bloodshot.Material3D { emission: v(8.5,2.1,0.43).mul(wake), albedo: v(0.14,0.08,0.03) }
+    let up = v(0.0,1.0,0.0)
+    let axis = v(0.0,0.0,1.0)
+    let gate = bloodshot.Transform3D.at(v(0.0,2.57,0.0)).rotated_about(v(1.0,0.0,0.0),1.5707963)
+    s.instance(r.iris,gate,shale)
+    s.instance(r.rim,gate,copper)
+    s.instance(r.rim,gate.scaled(0.77,1.1,0.77),copper)
+    s.instance(r.rim,gate.scaled(0.57,1.3,0.57),light)
+    s.instance(r.rim,gate.scaled(0.49,1.55,0.49),shale)
+    s.instance(r.rim,gate.scaled(0.18,1.8,0.18),copper)
+    for i in 0..12 {
+        let a = i.to_f32()*0.5235988 - wake*0.52
+        let vane = bloodshot.Transform3D.at(v(0.75*std.f32.cos(a),2.57+0.75*std.f32.sin(a),0.22)).rotated_about(axis,a+0.28)
+        s.instance(r.bars,vane.scaled(0.66,0.24,0.14),copper)
+        s.instance(r.bars,vane.scaled(0.48,0.17,0.17),shale)
+    }
+    for i in 0..60 {
+        let a = i.to_f32()*0.10471976
+        let stud = bloodshot.Transform3D.at(v(1.64*std.f32.cos(a),2.57+1.64*std.f32.sin(a),0.18)).rotated_about(axis,a)
+        s.instance(r.bars,stud.scaled(0.19,0.048,0.1),copper)
+    }
+    for i in 0..32 {
+        let a = i.to_f32()*0.19634954 + 0.21*wake
+        let tick = bloodshot.Transform3D.at(v(2.07*std.f32.cos(a),2.57+2.07*std.f32.sin(a),0.21)).rotated_about(axis,a)
+        s.instance(r.bars,tick.scaled(0.36,0.13,0.21),copper)
+        s.instance(r.bars,tick.scaled(0.14,0.047,0.24),light)
+    }
+    for j in 0..2 {
+        let side = j.to_f32()*2.0-1.0
+        s.instance(r.lamp,bloodshot.Transform3D.at(v(side*0.156,2.57,0.28)),light)
+        for k in 0..68 {
+            let d = k.to_f32()
+            let radius = 0.12 + 0.083*std.f32.cos(d*15.3)
+            let x = 1.18+0.025*d+0.32*std.f32.sin(d*3.71)
+            let z = 5.0+4.74*std.f32.sin(d*1.72+side)
+            s.instance(r.rock,bloodshot.Transform3D.at(v(side*x,0.01,z)).scaled(radius*1.37,radius,radius*1.84),basalt)
+        }
+        for k in 0..28 {
+            let z = 0.36*k.to_f32()
+            let tread = bloodshot.Transform3D.at(v(side*0.68,0.009,z)).rotated_about(up,side*0.38)
+            s.instance(r.bars,tread.scaled(0.39,0.031,0.105),shale)
+        }
+        for k in 0..18 {
+            let d = k.to_f32()
+            let rock = bloodshot.Transform3D.at(v(side*(4.4+0.57*std.f32.sin(d)),1.0,0.79*d-1.0))
+            s.instance(r.rock,rock.scaled(1.55,3.8,1.87).rotated_about(axis,side*0.32*std.f32.cos(d)),basalt)
+        }
+    }
+    s.instance(r.bars,bloodshot.Transform3D.at(v(0.0,-0.23,5.0)).scaled(24.0,0.46,22.0),basalt)
+    s.instance(r.bars,bloodshot.Transform3D.at(v(0.0,3.0,-0.54)).scaled(22.0,9.0,0.67),basalt)
+    let sweep = bloodshot.smoother(ui.clamp01(t/3.5))
+    s.area_light(r.card,v(-2.2,0.94,9.5-6.5*sweep),v(0.0,0.0,6.5-6.0*sweep),up,0.62,0.44,v(58.0,41.0,22.0))
+    s.area_light(r.card,v(1.7,4.7,3.5),v(0.0,2.4,0.0),up,1.75,0.6,v(14.0,22.0,52.0))
+}
+
+impl bloodshot.Painter for Survey {
+    fn draw(r: Survey, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("survey",ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut layer =>
+            paint(r,mut stage.scene3d,bloodshot.secs(sample.t_ns),stage.shutter_s)
+            let ink = ui.Color.srgb(167u8,237u8,238u8,1.0)
+            let flag = if sample.t_ns < bloodshot.ms(3550) { "TRACE" } else { "REPLY" }
+            bloodshot.draw_text(mut layer,mut stage,"signal",flag,bloodshot.TextSpec {
+                x: 19.0, y: 20.0, size_pt: 13.0, face: ui.FACE_MEDIUM, ink
+            })
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                bloom_threshold: 1.28, bloom_intensity: 0.12, bloom_radius_px: 24.0, vignette: 0.27
+            })
+        }
+    }
+}
+
+priv fn scene(fast: bool) -> bloodshot.Scene<Survey> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let block = bloodshot.Mesh3D {}
+    block.push_beveled_box(v(1.0,1.0,1.0),0.038,1,bloodshot.Transform3D {})
+    let rig = Survey {
+        fast
+        rim: g.add(bloodshot.Mesh3D.ring(2.34,2.54,0.36,0.045,96))
+        iris: g.add(bloodshot.Mesh3D.cylinder(2.4,0.22,96,true))
+        bars: g.add(move block)
+        lamp: g.add(bloodshot.Mesh3D.sphere(0.135,2))
+        rock: g.add(bloodshot.Mesh3D.octahedron(1.0))
+        card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Treads")
+    seq.seek(bloodshot.ms(3100))
+    let _ = seq.beat("Answer")
+    seq.seek(bloodshot.ms(6000))
+    bloodshot.Scene<Survey> {
+        title: "Lava Signal", duration_ns: bloodshot.ms(6000), rig, geometry: move g
+        spec: bloodshot.CanvasSpec { deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+/// Bake one impact to a reusable 8x8 flipbook. RG holds slope, B wave energy.
+priv fn bake_wake() needs { std.sys.Fs } fails { bloodshot.Error } {
+    let bed = bloodshot.WetPlate3D.new(96,0.04)?
+    for z in 1..95 {
+        for x in 1..95 { bed.depth[z*96+x] = 0.12 }
+    }
+    let wake = bed.wake(1.02,1.38)?
+    wake.impact(bloodshot.Landing3D {
+        contact: v(0.0,0.0,0.0), velocity: v(0.0,-3.6,0.0), radius: 0.119, time: 0.0
+    },0.02)
+    let pixels = Vec.filled<u8>(768*768*4,0u8)
+    for frame in 0..64 {
+        for z in 1..95 {
+            for x in 1..95 {
+                let i = z*96+x
+                let dx = wake.height[i+1]-wake.height[i-1]
+                let dz = wake.height[i+96]-wake.height[i-96]
+                let e = std.f32.abs(dx)+std.f32.abs(dz)+std.f32.abs(wake.height[i])
+                let j = ((frame/8*96+z)*768+frame%8*96+x)*4
+                pixels[j] = (ui.clamp01(0.5+dx*18.0)*255.0).to_u8()
+                pixels[j+1] = (ui.clamp01(0.5+dz*18.0)*255.0).to_u8()
+                pixels[j+2] = (ui.clamp01(e*72.0)*255.0).to_u8()
+                pixels[j+3] = 255u8
+            }
+        }
+        wake.advance(bed,1.0/32.0)?
+    }
+    bloodshot.save_rgba_png("target/fv_wake.png",768u32,768u32,pixels)?
+}
+
+priv fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let preview = params.float(bloodshot.FloatParam {
+            name: "preview", domain: .Look, initial: 0.0, min: 0.0, max: 1.0
+            help: "1 for 4 spp and one bounce, 0 for the full lighting pass"
+        })?
+        let bake = params.float(bloodshot.FloatParam {
+            name: "wake", domain: .Look, initial: 0.0, min: 0.0, max: 1.0
+            help: "Bake the shallow liquid response into target/fv_wake.png"
+        })?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        if bake >= 0.5 { bake_wake()? }
+        bloodshot.run_scene_cli(scene(preview >= 0.5)?,opts)
+    } catch {
+        e => { std.sys.Stdio.eprintln(e.detail); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { run(std.os.args()) }
+}
