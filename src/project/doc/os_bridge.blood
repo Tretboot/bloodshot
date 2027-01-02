@@ -377,13 +377,16 @@ pub struct ProjOsChild {
     pub take_fd: i32
 }
 
+@derive(Copy)
+priv struct ChildSockets { priv plate: bool = false, priv take: bool = false }
+
 /// Spawn a child with piped stdin/stdout, stderr redirected to `stderr_path`, and optional
-/// inherited `socketpair`s (`want_plate` -> `BLOODSHOT_PLATE_FD`, `want_take` -> `BLOODSHOT_TAKE_FD`).
+/// inherited `socketpair`s (`sockets.plate` -> `BLOODSHOT_PLATE_FD`, `sockets.take` -> `BLOODSHOT_TAKE_FD`).
 priv fn proj_os_proc_spawn(argv: [str], cwd: str, env_kv: [str], stderr_path: str,
-    want_plate: bool, want_take: bool) -> Result<ProjOsChild, i64> needs { Host } {
+    sockets: ChildSockets) -> Result<ProjOsChild, i64> needs { Host } {
     let ab = proj_os_join_nul(argv)
     let eb = proj_os_join_nul(env_kv)
-    let flags: u32 = (if want_plate { 1u32 } else { 0u32 }) | (if want_take { 2u32 } else { 0u32 })
+    let flags: u32 = (if sockets.plate { 1u32 } else { 0u32 }) | (if sockets.take { 2u32 } else { 0u32 })
     let fb: buf<i32> = std.buf.filled<i32>(4, -1i32)
     let fsl: [i32] = std.buf.slice_mut<i32>(mut fb, 0, 4)
     let pid = Host.project_proc_spawn(ab.view_of(), cwd, eb.view_of(), stderr_path, flags, mut fsl)
@@ -529,7 +532,8 @@ priv fn find_prebuilt_project_bin(wrapper: str, subcmd: str) -> Option<str>
 
 /// Build an argv `Vec<str>` shared with `proj_runner_command` (supports `BLOODSHOT_PROJECT_RENDER`
 /// and `BLOODSHOT_PROJECT_VARISPEED` overrides, and routes shell wrappers through Git Bash on Windows).
-priv fn proj_os_runner_argv(args: [str]) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn proj_os_runner_argv(args: [str]) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ProjError } {
     let out: Vec<str> = []
     if args.len() >= 1 && args[0] == "_project-render" {
         if std.sys.Env.var("BLOODSHOT_PROJECT_RENDER") is .Some(bin) && bin.len() > 0 {
@@ -545,7 +549,9 @@ priv fn proj_os_runner_argv(args: [str]) -> Vec<str> needs { std.sys.Fs, std.sys
             return out
         }
     }
-    let wrapper = proj_runner_wrapper()
+    let .Some(wrapper) = proj_runner_wrapper() else {
+        fail proj_failed("cannot resolve project runner: set BLOODSHOT_WRAPPER")
+    }
     if std.os.windows() && !is_windows_binary_path(wrapper) {
         if find_git_bash() is .Some(bash) {
             out.push(bash)

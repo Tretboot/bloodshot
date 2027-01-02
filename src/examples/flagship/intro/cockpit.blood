@@ -503,6 +503,13 @@ priv fn world_to_hull(hull: bloodshot.Transform3D, p: bloodshot.V3) -> bloodshot
     vec(d.dot(hull.x), d.dot(hull.y), d.dot(hull.z))
 }
 
+priv struct CockpitShutter {
+    hull_open: bloodshot.Transform3D
+    hull_close: bloodshot.Transform3D
+    open_rad: f32
+    close_rad: f32
+}
+
 /// Emit the 3D cockpit interior, angle-swapped Multi-Angle HD-2D Captain Nova sprite
 /// (billboarded around local Y toward `cam_eye` with live head-look instrument scan, breathing,
 /// G-force recoil/lean, and reactive alarm/HUD/FTL/re-entry face lighting!), glowing avionics,
@@ -511,17 +518,16 @@ priv fn emit_cockpit(
     mut s: bloodshot.Scene3D,
     cm: CockpitMeshes,
     assets: StationAssets,
-    hull_open: bloodshot.Transform3D,
-    hull_close: bloodshot.Transform3D,
+    shutter: CockpitShutter,
     cam_eye: bloodshot.V3,
-    canopy_open_rad: f32,
-    canopy_close_rad: f32,
     avionics_boot: f32,
     alert_pulse: f32,
     t_film: f32,
     frame_mat: bloodshot.Material3D,
     glass_mat: bloodshot.Material3D,
 ) {
+    let hull_open = shutter.hull_open
+    let hull_close = shutter.hull_close
     let tub_mat = bloodshot.Material3D {
         albedo: vec(0.11, 0.13, 0.17), metallic: 0.82, roughness: 0.32
         clearcoat: 0.28, coat_roughness: 0.18, specular_aa: 0.72
@@ -676,8 +682,8 @@ priv fn emit_cockpit(
     }
 
     let hinge = vec(CANOPY_HINGE_X, CANOPY_HINGE_Y, CANOPY_HINGE_Z)
-    let c0 = hull_open.compose(bloodshot.Transform3D.at(hinge).pitch(-canopy_open_rad))
-    let c1 = hull_close.compose(bloodshot.Transform3D.at(hinge).pitch(-canopy_close_rad))
+    let c0 = hull_open.compose(bloodshot.Transform3D.at(hinge).pitch(-shutter.open_rad))
+    let c1 = hull_close.compose(bloodshot.Transform3D.at(hinge).pitch(-shutter.close_rad))
     emit_ship_part(mut s, cm.canopy_frame_local, c0, c1, frame_mat, "FV_Regulus_1_Canopy_Frame")
     emit_ship_part(mut s, cm.canopy_glass_local, c0, c1, glass_mat, "FV_Regulus_1_Canopy_Glass")
     emit_ship_part(mut s, cm.canopy_grime_local, c0, c1, canopy_grime_material(cm), "FV_Regulus_1_Canopy_Grime")

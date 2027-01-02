@@ -474,7 +474,8 @@ priv fn encoder_open_for(
     }
     let ff_audio = if shaped_audio { ff_premix.view_of() } else { audio }
     let ff_opts = if shaped_audio { RenderOptions { audio_skip_ns: 0u64, ..options } } else { options }
-    let cmd = build_ffmpeg_cmd_for(tmp, spec, ff_audio, ff_opts, raw_yuv)
+    let ff_channels: Vec<Option<u32>> = if shaped_audio { [] } else { probe_ffmpeg_clip_channels(ff_audio, ff_opts) }
+    let cmd = build_ffmpeg_cmd_with_channels(tmp, spec, ff_audio, ff_opts, raw_yuv, ff_channels.view_of())
     let child = try { std.sys.spawn_stdin(cmd)? } catch {
         std.sys.IoError { .. } => {
             if h != 0 { let _ = Host.av_abort(h) }
@@ -596,7 +597,7 @@ priv fn Encoder.write_input(mut enc: Encoder, bgra: [u8], reuse: bool) needs { s
 /// Consumes `enc`, finalizes encoding, verifies clean exit, and atomically renames `temp_path -> output_path`.
 pub fn Encoder.close(move enc: Encoder) needs { std.sys.Fs, std.sys.Process, Host } fails { Error } {
     if enc.raw_buf.len() > 0 { let _ = Host.av_finish(enc.av_handle) }
-    let Encoder { guard, sink, pixels: _, temp_audio_path, output_path, temp_path, frame_bytes: _, frames_written: _ } = move enc
+    let Encoder { guard, sink, raw_buf: _, raw_yuv: _, pixels: _, temp_audio_path, output_path, temp_path, frame_bytes: _, frames_written: _ } = move enc
     EncoderGuard.close(move guard)
     match move sink {
         EncoderSink.AvWriter { handle } => {
@@ -637,7 +638,7 @@ pub fn Encoder.close(move enc: Encoder) needs { std.sys.Fs, std.sys.Process, Hos
 /// Consumes `enc`, cancels/kills the underlying encoder (`kill_tree`), and unlinks any partial output.
 pub fn Encoder.abort(move enc: Encoder) needs { std.sys.Fs, std.sys.Process, Host } {
     if enc.raw_buf.len() > 0 { let _ = Host.av_abort(enc.av_handle) }
-    let Encoder { guard, sink, pixels: _, temp_audio_path, output_path: _, temp_path, frame_bytes: _, frames_written: _ } = move enc
+    let Encoder { guard, sink, raw_buf: _, raw_yuv: _, pixels: _, temp_audio_path, output_path: _, temp_path, frame_bytes: _, frames_written: _ } = move enc
     EncoderGuard.close(move guard)
     match move sink {
         EncoderSink.AvWriter { handle } => { let _ = Host.av_abort(handle) }

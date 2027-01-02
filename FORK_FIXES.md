@@ -5,8 +5,21 @@ upstream [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot) `dev`
 and hosts our code-first 3D sci-fi showcase films (`regulus` and `intro`) plus
 fork contribution/AI-policy docs (`FORK_CONTRIBUTING.md`, `AI_POLICY.md`).
 
-Synced cleanly onto upstream `anomalyco/bloodshot` `dev` at `bc67988` (`#1192`),
-with **zero engine or script patches** remaining against upstream.
+Integration baseline: upstream `anomalyco/bloodshot` `dev` at `ac83b8d8` and
+fork `e34c15a6`. The Blood 0.0.30 migration changes only the fork's intro.
+It moves the fog value into Trace3D and groups the canopy's shutter angles.
+Engine code, scripts and lint thresholds stay identical to upstream.
+
+## Windows verification for the 0.0.30 migration
+
+Use a fresh staging directory with the matching compiler, std store and pkg.
+When running in Git Bash, set TMPDIR to a writable directory outside the
+checkout. A cache nested under target fails the isolated DAG builds.
+
+- `scripts\bloodshot.cmd verify intro --json` passed (2,784 frames).
+- `scripts\bloodshot.cmd verify regulus --json` passed (660 frames).
+- `target\regulus.exe --export-glb target/fv_regulus_030.glb --at f0`
+  produced 28 nodes, 26 meshes, 32,812 triangles and six textures.
 
 ## Upstreamed fixes (originally pioneered in this fork)
 

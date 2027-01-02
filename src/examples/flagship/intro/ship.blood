@@ -952,7 +952,12 @@ priv fn emit_ship_and_wren(
     let avionics_boot = ui.clamp01((t_film - 18.40) / 0.65)
     let alert_pulse = 0.5 + 0.5 * std.f32.sin(t_film * 9.0)
     emit_cockpit(
-        mut s, cm, assets, h0, h1, cam_eye, open.canopy_rad, close.canopy_rad,
+        mut s, cm, assets,
+        CockpitShutter {
+            hull_open: h0, hull_close: h1
+            open_rad: open.canopy_rad, close_rad: close.canopy_rad
+        },
+        cam_eye,
         avionics_boot, alert_pulse, t_film, frame_mat.clone(), glass_mat,
     )
 

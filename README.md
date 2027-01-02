@@ -12,7 +12,7 @@
 
 > [!WARNING]
 > **Bloodshot is early (`0.1.0`) and will change a lot, with no backward compatibility before `1.0`.**
-> It targets Blood `0.0.23`.
+> It targets Blood `0.0.30`.
 
 > [!NOTE]
 > **This is the [Tretboot](https://github.com/Tretboot/bloodshot) fork of

@@ -561,7 +561,7 @@ priv fn expose_frame(
         probability: 0.06
     }
 
-    s.begin_shutter(open_cam, close_cam, build_trace_spec(tc, rig.cfg.exposure, move hangar_air, hangar_fog, move hdri))
+    s.begin_shutter(open_cam, close_cam, build_trace_spec(tc, rig.cfg.exposure, move hangar_air, move hangar_fog, move hdri))
     s.sampling_frame(frame)
     if (shot == 2u8 || shot == 3u8) && tc.allow_contact_shadows {
         s.contact_shadows(rig.station.light_panel, 0.50, 0.28)

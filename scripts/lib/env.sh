@@ -19,6 +19,13 @@ if [[ $WINDOWS == 1 ]]; then
   BLOODSHOT_NATIVE_ROOT="${BLOODSHOT_NATIVE_ROOT:-$(cygpath -w "$ROOT" 2>/dev/null || printf '%s' "$ROOT")}"
   export BLOODSHOT_NATIVE_ROOT
 fi
+if [[ -z "${BLOODSHOT_WRAPPER:-}" ]]; then
+  if [[ $WINDOWS == 1 ]]; then
+    export BLOODSHOT_WRAPPER="${BLOODSHOT_NATIVE_ROOT}\\scripts\\bloodshot"
+  else
+    export BLOODSHOT_WRAPPER="$ROOT/scripts/bloodshot"
+  fi
+fi
 
 # The Windows toolchain lives under target/win: windows-setup.ps1 writes include/, lib/,
 # bin/ (ffmpeg, ffprobe, wgpu, the compiler) and env.sh there. Caller-set BLOOD_BIN and
@@ -199,7 +206,7 @@ require_pkg() {
 
 ensure_loaded() {
   require_pkg
-  # Blood 0.0.23+ keeps the default workspace store in <cache>/v1/ws/<key>/f36/
+  # Blood 0.0.23+ keeps the default workspace store in <cache>/v1/ws/<key>/f52/
   # and syncs it incrementally inside lint, test, map, check, and build.
   # (Do not run `load --stage-only` here: it refuses to replace an existing head
   # with unchecked edits.)
@@ -489,7 +496,6 @@ check_linux_build_deps() {
     "fontconfig:fontconfig/fontconfig.h"
     "harfbuzz:hb-ft.h"
     "fribidi:fribidi/fribidi.h"
-    "libexif:libexif/exif-data.h"
     "glu:GL/glu.h"
     "icu-uc:unicode/utf8.h"
   )

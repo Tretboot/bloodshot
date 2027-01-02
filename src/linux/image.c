@@ -23,8 +23,8 @@ uint64_t bloodshot_media_last_error(uint8_t *p, uint64_t n) {
 }
 uint64_t bs_linux_error(const char *);
 #include <cairo/cairo.h>
-#include <libexif/exif-data.h>
 #include <math.h>
+#include "../win/png_exif.h"
 #include "jpeg_read.h"
 #include "png_linear.h"
 
@@ -45,39 +45,26 @@ static uint64_t store(uint8_t *pixels, uint32_t w, uint32_t h, uint64_t *meta) {
   return bs_linux_error("image slot limit");
 }
 
-static unsigned orientation(const uint8_t *data, size_t size) {
-  unsigned result = 1;
-  if (size < 20 || png_sig_cmp(data, 0, 8))
-    return 0;
+// Drops PNG color-space chunks in place; caller must validate with bs_png_orientation() first.
+static size_t strip_png_color(uint8_t *data, size_t size) {
+  size_t out = 8;
   for (size_t pos = 8; pos <= size - 12;) {
-    uint32_t n = png_get_uint_32(data + pos);
-    if (n > size - pos - 12)
-      return 0;
+    const size_t chunk = (size_t)12 + png_get_uint_32(data + pos);
     const uint8_t *tag = data + pos + 4;
-    if (!memcmp(tag, "IEND", 4))
-      return n ? 0 : result;
-    if (!memcmp(tag, "eXIf", 4) && n <= 65535) {
-      // PNG eXIf starts at the TIFF header. libexif expects the APP1 prefix.
-      uint8_t *block = malloc(n + 6);
-      if (!block)
-        return 0;
-      memcpy(block, "Exif\0\0", 6);
-      memcpy(block + 6, tag + 4, n);
-      ExifData *ex = exif_data_new_from_data(block, n + 6);
-      free(block);
-      if (ex) {
-        ExifEntry *e = exif_data_get_entry(ex, EXIF_TAG_ORIENTATION);
-        if (e && e->data && e->size >= 2)
-          result = exif_get_short(e->data, exif_data_get_byte_order(ex));
-        exif_data_unref(ex);
-      }
+    const bool end = !memcmp(tag, "IEND", 4);
+    if (memcmp(tag, "cICP", 4) && memcmp(tag, "cHRM", 4) &&
+        memcmp(tag, "gAMA", 4) && memcmp(tag, "iCCP", 4) &&
+        memcmp(tag, "sRGB", 4)) {
+      if (out != pos) memmove(data + out, data + pos, chunk);
+      out += chunk;
     }
-    pos += (size_t)12 + n;
+    if (end) break;
+    pos += chunk;
   }
-  return 0;
+  return out;
 }
-uint64_t bloodshot_image_open_slice(const uint8_t *path, uint64_t len,
-                                       uint64_t *meta, uint64_t cap) {
+static uint64_t image_open_slice(const uint8_t *path, uint64_t len,
+                                 uint64_t *meta, uint64_t cap, bool raw_rgb) {
   if (!path || !len || len >= 4096 || memchr(path, 0, len) || !meta || cap < 3)
     return 0;
   char name[4096];
@@ -108,8 +95,11 @@ uint64_t bloodshot_image_open_slice(const uint8_t *path, uint64_t len,
     if (!pixels)
       goto bad;
   } else {
-    turn = read_ok ? orientation(data, size) : 0;
-    if (!turn || turn > 8 || !png_image_begin_read_from_memory(&im, data, size))
+    turn = read_ok && bs_is_png(data, size) ? bs_png_orientation(data, size) : 0;
+    if (!turn || turn > 8)
+      goto bad;
+    const size_t png_size = raw_rgb ? strip_png_color(data, size) : size;
+    if (!png_image_begin_read_from_memory(&im, data, png_size))
       goto bad;
     im.format = PNG_FORMAT_RGBA;
     // Treat untagged 16-bit PNGs (no sRGB/gAMA chunk) as sRGB, matching macOS
@@ -151,6 +141,14 @@ bad:
   free(pixels);
   png_image_free(&im);
   return 0;
+}
+uint64_t bloodshot_image_open_slice(const uint8_t *path, uint64_t len,
+                                    uint64_t *meta, uint64_t cap) {
+  return image_open_slice(path, len, meta, cap, false);
+}
+uint64_t bloodshot_image_open_raw_slice(const uint8_t *path, uint64_t len,
+                                        uint64_t *meta, uint64_t cap) {
+  return image_open_slice(path, len, meta, cap, true);
 }
 
 #pragma GCC visibility push(hidden)
@@ -199,7 +197,7 @@ bool bs_image_decode_linear_rgba16f(const char *path, BsHalf **out_px,
     *out_w = turn < 5 ? w : h;
     *out_h = turn < 5 ? h : w;
   } else {
-    unsigned turn = read_ok ? orientation(data, size) : 0;
+    unsigned turn = read_ok && bs_is_png(data, size) ? bs_png_orientation(data, size) : 0;
     out = bs_png_decode_linear_rgba16f(data, size, turn, 33554432u, out_w, out_h);
     if (!out) goto bad;
   }

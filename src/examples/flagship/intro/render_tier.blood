@@ -149,7 +149,7 @@ priv fn build_trace_spec(
     tc: TierConfig,
     exposure: f32,
     move air: bloodshot.Air3D,
-    fog: bloodshot.Fog,
+    move fog: bloodshot.Fog,
     move hdri: bloodshot.Environment3D,
 ) -> bloodshot.Trace3D {
     bloodshot.Trace3D {
@@ -164,7 +164,7 @@ priv fn build_trace_spec(
         split_glass: true
         exposure
         air: move air
-        fog
+        fog: move fog
         hdri: move hdri
     }
 }
